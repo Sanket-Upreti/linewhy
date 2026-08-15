@@ -27,8 +27,8 @@ $ node src/cli.ts why src/auth/session.js:3
   peeled 1 layer to reach bedrock
 ```
 
-v0.1 is deliberately **model-free**. Everything here is git plumbing plus
-heuristics, so the layer a model eventually sits on is already trustworthy.
+It runs with **no API key and no network** on heuristics alone, and with a model
+when one is configured. Both answer the same question behind the same interface.
 
 ---
 
@@ -40,7 +40,10 @@ heuristics, so the layer a model eventually sits on is already trustworthy.
 - [Usage](#usage)
 - [Reading the output](#reading-the-output)
 - [How it works](#how-it-works)
-- [The classifier](#the-classifier)
+- [The heuristic classifier](#the-heuristic-classifier)
+- [Using a model](#using-a-model)
+- [Shadow mode](#shadow-mode)
+- [The eval harness](#the-eval-harness)
 - [Project layout](#project-layout)
 - [Extending it](#extending-it)
 - [Troubleshooting](#troubleshooting)
@@ -56,6 +59,7 @@ heuristics, so the layer a model eventually sits on is already trustworthy.
 | Node | 26.7.0, pinned in `mise.toml` |
 | git | 2.30+ (needs `log -L`, `-M` rename detection) |
 | Dependencies | **none at runtime** |
+| API key | optional — only for the model classifier |
 
 Node 26 executes TypeScript directly by stripping types at load, so there is no
 build step, no bundler, and nothing to install before running the tool. The only
@@ -88,6 +92,20 @@ npm install
 npm run typecheck
 ```
 
+To use a model, copy `.env.example` to `.env` and fill in one key. Free tiers
+that work today:
+
+| Provider | Key | Notes |
+| --- | --- | --- |
+| [Groq](https://console.groq.com) | `GROQ_API_KEY` | very fast — the best default for a loop |
+| [Cerebras](https://cloud.cerebras.ai) | `CEREBRAS_API_KEY` | fast |
+| [Google AI Studio](https://aistudio.google.com/apikey) | `GEMINI_API_KEY` | generous daily quota |
+| [OpenRouter](https://openrouter.ai/keys) | `OPENROUTER_API_KEY` | many models, one key |
+| Ollama | none | local; `--provider ollama` |
+
+Whichever key is present is detected automatically. Nothing needs configuring
+beyond that.
+
 ## Quick start
 
 The fastest way to see a descent that actually peels something is the fixture —
@@ -98,7 +116,7 @@ a throwaway repo whose history has known strata:
 node src/cli.ts why src/auth/session.js:3 -C /tmp/strata-fixture
 ```
 
-The fixture builds five commits in this order (oldest first):
+For that target the fixture builds five commits (oldest first):
 
 1. `Add session config` — introduces `refreshWindowMs: 30_000`
 2. `fix: widen refresh window to 90s for clock-skewed clients` ← **the answer**
@@ -107,6 +125,18 @@ The fixture builds five commits in this order (oldest first):
 5. `chore: run prettier across src/` (reindents everything)
 
 `git blame` on line 3 returns commit 5. `strata` should return commit 2.
+
+It builds four scenarios in all, each with a written-down correct answer in
+`test/cases.json`:
+
+| Target | The noise on top | Heuristics |
+| --- | --- | --- |
+| `src/auth/session.js:3` | a prettier run | ✅ |
+| `src/http/retry.js:3` | a variable rename, described in plain language | ❌ |
+| `src/util/format.js:2` | a bot's repo-wide reformat | ✅ |
+| `src/api/client.js:2` | a whitespace-only reindent | ✅ |
+
+See [The eval harness](#the-eval-harness) for running all of them at once.
 
 Then point it at your own code:
 
@@ -122,12 +152,27 @@ usage
   strata why <file>:<start>-<end>
 
 options
-  -C, --repo <path>   repository to inspect (default: current directory)
-  -d, --depth <n>     maximum layers to peel (default: 12)
-      --json          emit the descent as JSON
-  -h, --help          show usage
-  -v, --version       print version
+  -C, --repo <path>       repository to inspect (default: current directory)
+  -d, --depth <n>         maximum layers to peel (default: 12)
+      --classifier <how>  auto | heuristic | model | shadow (default: auto)
+      --provider <id>     groq | cerebras | gemini | openrouter | ollama | mock
+      --model <id>        model name, overriding the provider default
+      --log <path>        where shadow disagreements are appended
+                          (default: .strata/disagreements.jsonl)
+      --no-log            keep disagreements out of the filesystem
+      --json              emit the descent as JSON
+  -h, --help              show usage
+  -v, --version           print version
 ```
+
+**Classifiers**
+
+| | |
+| --- | --- |
+| `heuristic` | signals only. No network, no key. |
+| `model` | a model decides. Falls back to heuristics if it cannot answer. |
+| `shadow` | the model decides, heuristics run alongside, disagreements are recorded. |
+| `auto` | `shadow` when a provider is configured, `heuristic` otherwise. |
 
 The path is resolved the way you typed it — relative to your current directory,
 or to `--repo` if you passed one — and must be tracked by git. Untracked files
@@ -144,6 +189,9 @@ node src/cli.ts why src/app/page.tsx:40-52 -C ~/code/app --depth 25
 
 # machine-readable, for scripting or for inspecting the signals
 node src/cli.ts why src/lib/auth.ts:142 --json | jq '.layers[].verdict'
+
+# a local model, no key, no network beyond localhost
+node src/cli.ts why src/lib/auth.ts:142 --provider ollama --model qwen3:4b
 ```
 
 **Exit codes**
@@ -153,6 +201,7 @@ node src/cli.ts why src/lib/auth.ts:142 --json | jq '.layers[].verdict'
 | `0` | descent completed |
 | `1` | git failed — not a repo, bad revision, unreadable path |
 | `2` | usage error — bad target, unknown flag, line past end of file |
+| `3` | model error — unreachable provider, exhausted retries, bad key |
 
 **Environment**
 
@@ -251,7 +300,14 @@ v0.2 prompt — the model needs the same framing, or it will make the same mista
 
 ### 3. Classify each commit
 
-Cosmetic or semantic. See [The classifier](#the-classifier).
+Cosmetic or semantic. Either the [heuristics](#the-heuristic-classifier) or a
+[model](#using-a-model) answers, behind one interface:
+
+```ts
+export type Classifier = (input: ClassifyInput) => Promise<Verdict>;
+```
+
+`descend()` takes a `Classifier` as an option and cannot tell which it got.
 
 ### 4. Descend
 
@@ -266,7 +322,7 @@ semantic commit. That is bedrock. Stop conditions:
 This is a straight loop on purpose. It becomes a scored frontier search in v0.4,
 and it is much easier to trust the git layer before anything clever sits on top.
 
-## The classifier
+## The heuristic classifier
 
 `src/classify.ts` scores independent signals, each voting cosmetic or semantic
 with a weight in 0..1.
@@ -322,21 +378,160 @@ node src/cli.ts why src/lib/auth.ts:142 --json | jq '.layers[] | {sha: .commit.s
 
 If you add a signal, add it to the table above too — the table *is* the spec.
 
+## Using a model
+
+`src/classify-model.ts`. Same signature, different kind of judgement.
+
+```sh
+node src/cli.ts why src/http/retry.js:3 --classifier model
+```
+
+### The prompt
+
+Four rules do the work, and each exists because of a specific failure:
+
+1. **Judge only the traced range.** A commit can be semantic elsewhere in the
+   tree and cosmetic here. Without this the model classifies the commit rather
+   than the line.
+2. **The diff is lopsided.** `git log -L` scopes the added side to the range but
+   shows a wider removed side, so lines look deleted when they were only pushed
+   out of the window. The prompt says so explicitly, includes a precomputed
+   `NOVEL LINES` section, and tells the model to trust it over its own reading.
+   Without this every reindent reads as a rewrite.
+3. **The subject is a hint, not evidence.** Authors mislabel. A commit titled
+   `refactor` that changes a number changed behaviour.
+4. **When unsure, answer semantic with low confidence.** This matches the
+   heuristics' default and it is the safer error: stopping on a commit that
+   might be wrong beats digging straight past the right one.
+
+Two worked examples follow the rules — a reindent that is cosmetic, and a
+`refactor:` that is semantic. The second exists specifically to teach the model
+to override a misleading prefix, which is the heuristics' blind spot.
+
+The user message is the commit metadata, the raw diff (capped at
+`MAX_DIFF_LINES`), and the novel lines. Nothing is pre-digested into a verdict.
+
+### Why raw `fetch` and not an SDK
+
+Every provider above speaks the OpenAI-compatible `/chat/completions` shape, so
+one 200-line client covers all of them and runtime dependencies stay at zero.
+More to the point, the things worth learning here — what the request actually
+looks like, how a small model breaks its output contract, what a 429 does to a
+loop — are exactly what an SDK hides.
+
+### Output is validated, not trusted
+
+`response_format: json_object` is a request, not a promise. Small models still
+wrap output in prose or fences, and Ollama ignores the field. So `parseVerdict`
+strips fences, extracts the outermost object, parses it, and checks every field.
+
+When that fails the model gets **one repair attempt**: its own broken output
+plus what was wrong with it, and an instruction to reply with JSON only. A bare
+retry would just roll the dice again. The error strings in `parseVerdict` are
+written to be read by a model, because that is where they end up.
+
+If the repair also fails, heuristics stand in and the run is marked
+`model-fallback`. A rate limit degrades the answer; it does not end the run.
+
+### Rate limits
+
+Free tiers say no precisely, so `src/model.ts` honours `Retry-After` when
+present and backs off exponentially when it is not. Retries apply to 429 and
+5xx only; a 401 fails immediately, because retrying a bad key is just spending
+time to be told the same thing.
+
+## Shadow mode
+
+```sh
+node src/cli.ts why src/http/retry.js:3 --classifier shadow
+```
+
+Runs both classifiers, answers with the model, and appends every disagreement
+to `.strata/disagreements.jsonl`. Disagreements also show inline — the shape of
+it, with a model's wording standing in for whatever yours actually says:
+
+```
+       -1  ○  bc3e957  Give the base delay a clearer name
+            ╎ peeled · a variable was renamed; the expression is unchanged (92%)
+            ⚠ heuristics said semantic (100%) · 1 new line of code in the traced range
+```
+
+**This log is the point of v0.2.** The two classifiers agree on easy commits and
+part company exactly where judgement is doing work, so the log collects the hard
+cases for you while you use the tool normally. Promote them into
+`test/cases.json` as you confirm the right answer.
+
+They run sequentially, not in parallel: the heuristics are free and local while
+the model is rate-limited, so racing them would spend quota to save nothing.
+
+## The eval harness
+
+```sh
+./test/make-fixture.sh /tmp/strata-fixture
+node test/eval.ts                                   # heuristics only
+node test/eval.ts --classifier heuristic,model      # compare
+node test/eval.ts --classifier model --provider ollama --model qwen3:4b
+```
+
+```
+heuristic
+────────────────────────────────────────────────────────────────────────
+  ✓ prettier-over-fix         f908253 fix: widen refresh window to 90s …
+  ✗ rename-over-fix           bc3e957 Give the base delay a clearer name
+                               expected: back off exponentially
+  ✓ bot-sweep-over-fix        d5ccc08 fix: pad single-digit minutes …
+  ✓ reindent-over-fix         3e6b40a Bump the request timeout to 15s …
+  ✗ private-repo-cursor-class   a1b2c3d Apply review fixes: consistent …
+                               expected: Add list filter
+────────────────────────────────────────────────────────────────────────
+  3/5 correct · 112ms
+```
+
+**The heuristic baseline is 3/5.** Beating it is the bar for any prompt change.
+Without a number here, prompt work is indistinguishable from superstition.
+
+Cases live in `test/cases.json`. `$FIXTURE` and `$HOME` are expanded, and a case
+whose repo is missing is **skipped rather than failed**, so the fixture cases
+run anywhere while the real-repo case only runs on your machine.
+
+The eval deliberately builds the model classifier **without** a heuristic
+fallback. In the CLI, degrading is right; in an eval it would quietly score the
+wrong classifier and report a number you cannot trust.
+
+### Testing without a key
+
+`--provider mock` never touches the network and answers from the same evidence
+the real prompt carries, so the pipeline, the parser and the harness can all be
+exercised for free. `STRATA_MOCK` picks the failure to rehearse:
+
+| Value | Rehearses |
+| --- | --- |
+| `normal` | plausible verdicts |
+| `malformed` | prose instead of JSON — checks that the repair path repairs |
+| `always-cosmetic` | never stopping — checks the depth cap holds |
+| `always-semantic` | stopping instantly — checks disagreements record |
+
 ## Project layout
 
 ```
 strata/
-├── mise.toml              node 26.7.0
-├── tsconfig.json          strict + erasableSyntaxOnly (Node must be able to run it)
+├── mise.toml               node 26.7.0
+├── tsconfig.json           strict + erasableSyntaxOnly (Node must be able to run it)
+├── .env.example            provider keys
 ├── src/
-│   ├── cli.ts             argument parsing, target validation, exit codes
-│   ├── git.ts             every `git` invocation and all output parsing
-│   ├── classify.ts        signals, scoring — the v0.2 swap point
-│   ├── descend.ts         the peel loop and its stop conditions
-│   ├── render.ts          terminal output
-│   └── types.ts           shared shapes, including the `Classifier` contract
+│   ├── cli.ts              arguments, target validation, classifier choice, exit codes
+│   ├── git.ts              every `git` invocation and all output parsing
+│   ├── classify.ts         heuristic signals and scoring
+│   ├── classify-model.ts   the prompt, the parser, the repair attempt
+│   ├── classify-shadow.ts  runs both, records disagreements
+│   ├── model.ts            OpenAI-compatible chat client, providers, retries
+│   ├── descend.ts          the peel loop and its stop conditions
+│   ├── render.ts           terminal output
+│   └── types.ts            shared shapes, including the `Classifier` contract
 └── test/
-    └── make-fixture.sh    builds a repo with known strata
+    ├── make-fixture.sh     builds a repo with known strata
+    ├── cases.json          ground truth
+    └── eval.ts             scores classifiers against it
 ```
 
 `git.ts` calls `git` through `node:child_process` directly rather than through a
@@ -357,48 +552,28 @@ The interface that matters is in `src/types.ts`:
 export type Classifier = (input: ClassifyInput) => Promise<Verdict>;
 ```
 
-v0.1 satisfies it with heuristics. v0.2 satisfies it with a model call, and
-nothing else in the pipeline knows the difference — `descend.ts` takes the
-classifier as an option and `cli.ts` chooses which one to pass.
+Three implementations satisfy it — heuristics, a model, and shadow mode wrapping
+both — and nothing else in the pipeline knows which it got. `descend.ts` takes
+one as an option; `cli.ts` decides.
 
-A sketch of the replacement:
+**Adding a provider.** Add an entry to `PROVIDERS` in `src/model.ts`. Anything
+speaking OpenAI-compatible `/chat/completions` needs nothing else. For a
+provider with its own wire format, `chat()` is the only function to change.
 
-```ts
-// src/classify-model.ts
-import { generateObject } from 'ai';
-import { z } from 'zod';
-import type { Classifier } from './types.ts';
+**Changing the prompt.** `SYSTEM_PROMPT` and `buildPrompt()` in
+`src/classify-model.ts`. Run `node test/eval.ts --classifier heuristic,model`
+before and after — a change that does not move the number is not an
+improvement, it is a preference.
 
-const Verdict = z.object({
-  kind: z.enum(['cosmetic', 'semantic']),
-  confidence: z.number().min(0).max(1),
-  reason: z.string().max(160),
-});
+**Adding a heuristic signal.** `detectSignals()` in `src/classify.ts`, plus a
+row in the table above. Keep weights interpretable; the noisy-OR does the rest.
 
-export const modelClassifier: Classifier = async ({ commit, shape }) => {
-  const { object } = await generateObject({
-    model: /* groq / gemini / ollama */,
-    schema: Verdict,
-    prompt: buildPrompt(commit, shape),
-  });
-  return { kind: object.kind, confidence: object.confidence, signals: [
-    { name: 'model', votes: object.kind, weight: object.confidence, detail: object.reason },
-  ]};
-};
-```
+Two things worth holding on to as this grows:
 
-Three things to get right when you do:
-
-1. **Give it the lopsided hunk honestly.** Show the raw diff *and* say which
-   lines are actually novel. Do not pre-digest it into a verdict.
-2. **Keep the heuristics.** Run both and log disagreements — that set is the
-   most valuable artefact you will produce, and it is your eval data.
-3. **Zod validates, but does not make it right.** A model that confidently
-   returns `semantic` for every commit passes the schema perfectly.
-
-Before you swap anything, grow `test/make-fixture.sh` into a real eval set:
-targets whose correct bedrock you have written down. Otherwise you will be
-tuning a prompt with no way to tell whether you improved it.
+1. **Keep the heuristics.** They are the shadow, the fallback, and the baseline.
+   Deleting them once the model works would throw away all three.
+2. **A schema check is not a correctness check.** A model that confidently
+   returns `semantic` for everything validates perfectly and scores 1/5.
 
 ## Troubleshooting
 
@@ -419,29 +594,46 @@ Check `node -v`; if mise is not active in your shell, use `mise exec -- node`.
 **No commits touch this line range** — usually a blank line or a lone `}`.
 `git log -L` has nothing to trace. Try a range that includes real content.
 
+**`--classifier model needs a provider`** — no key was found. Put one in `.env`
+in the directory you are running from, export it, or use `--provider ollama`.
+
+**Every layer says "fell back to heuristics"** — the model is failing on every
+commit and the footer is telling you so rather than hiding it. Run one target
+with `--classifier model` to see the underlying error, which is usually a bad
+key, a model id the provider does not recognise, or a rate limit.
+
+**`… returned 404`** — almost always the model id. They drift; check the
+provider's model list and override with `--model` or `STRATA_MODEL`.
+
 ## Known limits
 
 Real, and worth knowing before you trust an answer:
 
-- **Weak on hand-written commit subjects.** The classifier leans on conventional
-  prefixes. A repo that writes `Show only active items in the monthly summary`
-  gives it nothing to work with, and it stops at the first commit it sees.
-- **`refactor:` is treated as neither.** It carries no vote, which is right on
-  average and wrong in exactly the cases you care about — a behaviour change
-  labelled as a refactor sails through as bedrock.
+- **The heuristics are weak on hand-written commit subjects.** They lean on
+  conventional prefixes, so a repo that writes `Show only active items in the
+  monthly summary` gives them nothing and they stop at the first commit they see.
+  This is what the model is for, and what the 3/5 baseline measures.
+- **`refactor:` carries no heuristic vote.** Right on average, wrong in exactly
+  the cases you care about — a behaviour change labelled as a refactor sails
+  through as bedrock.
 - **Comment detection is regex-based** and language-agnostic, so a `#` at the
   start of a line is read as a comment even in a language where it is not.
 - **No cross-file reasoning.** If a line's meaning was set by a change to a
   different file in the same commit, nothing surfaces that.
-- **One commit per call, no caching.** Each layer costs two `git` invocations.
-  Fine at depth 12, wasteful once v0.3 adds network calls — SQLite lands then.
+- **The model sees one commit at a time.** It cannot know that the next commit
+  down explains this one, which is the limitation `v0.4`'s frontier addresses.
+- **Nothing is cached.** Each layer costs two `git` invocations and, with a
+  model, one network round trip. Fine at depth 12; SQLite lands in v0.3.
+- **Commit text is untrusted input** and goes straight into the prompt. A commit
+  message containing instructions is a live injection path today. Fencing and
+  redaction are v0.5, and the gap is real until then.
 
 ## Roadmap
 
 | | |
 | --- | --- |
 | **v0.1** ✅ | descent, heuristic classifier, no model |
-| **v0.2** | swap `heuristicClassifier` for a model behind the same signature |
+| **v0.2** ✅ | model classifier, shadow mode, eval harness |
 | **v0.3** | Octokit — PR and issue expansion, SQLite cache |
 | **v0.4** | scored frontier replaces the straight walk in `descend.ts` |
 | **v0.5** | evidence ledger, citation enforcement, secret redaction |

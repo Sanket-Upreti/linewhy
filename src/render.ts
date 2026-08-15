@@ -39,7 +39,12 @@ function depthLabel(layer: Layer, isBedrock: boolean): string {
   return `-${layer.depth}`;
 }
 
-export function renderDescent(d: Descent): string {
+export type RenderMeta = {
+  /** Human-readable description of which classifier ran. */
+  classifier: string;
+};
+
+export function renderDescent(d: Descent, meta?: RenderMeta): string {
   const out: string[] = [];
   const { target } = d;
   const range = target.start === target.end ? `${target.start}` : `${target.start}-${target.end}`;
@@ -90,6 +95,15 @@ export function renderDescent(d: Descent): string {
         `${gutter}${dim('╎')} ${dim(`peeled${because} (${pct(layer.verdict.confidence)})`)}`,
       );
     }
+
+    // A disagreement is the interesting part of a shadow run, so it goes next
+    // to the verdict it contradicts rather than only into the log file.
+    const other = layer.verdict.disagreedWith;
+    if (other) {
+      out.push(
+        `${gutter}${brass('⚠')} ${dim(`heuristics said ${other.kind} (${pct(other.confidence)}) · ${other.detail}`)}`,
+      );
+    }
   }
 
   out.push('');
@@ -106,6 +120,22 @@ export function renderDescent(d: Descent): string {
     'depth-cap': `hit the depth cap after ${d.layers.length} layers · nothing semantic found, try --depth`,
   };
   out.push(`  ${dim(tail[d.stoppedBecause])}`);
+
+  if (meta) {
+    const timed = d.layers.filter((l) => l.verdict.ms !== undefined);
+    const totalMs = timed.reduce((sum, l) => sum + (l.verdict.ms ?? 0), 0);
+    const disagreements = d.layers.filter((l) => l.verdict.disagreedWith !== undefined).length;
+    const fallbacks = d.layers.filter((l) => l.verdict.source === 'model-fallback').length;
+
+    const parts = [`classifier: ${meta.classifier}`];
+    if (timed.length > 0) {
+      parts.push(`${timed.length} call${timed.length === 1 ? '' : 's'}`, `${totalMs}ms`);
+    }
+    if (disagreements > 0) parts.push(`${disagreements} disagreement${disagreements === 1 ? '' : 's'}`);
+    if (fallbacks > 0) parts.push(`${fallbacks} fell back to heuristics`);
+    out.push(`  ${dim(parts.join(' · '))}`);
+  }
+
   out.push('');
 
   return out.join('\n');

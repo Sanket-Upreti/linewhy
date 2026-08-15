@@ -49,7 +49,7 @@ function key(line: string): string {
  * The question that survives that asymmetry is narrower — did any line appear
  * that was not already there in some form?
  */
-function novelLines(added: string[], removed: string[]): string[] {
+export function novelLines(added: string[], removed: string[]): string[] {
   const before = new Set(removed.map(key).filter((k) => k !== ''));
   return added.filter((line) => {
     const k = key(line);
@@ -208,5 +208,5 @@ export function scoreSignals(signals: Signal[]): Verdict {
 }
 
 export const heuristicClassifier: Classifier = async (input) => {
-  return scoreSignals(detectSignals(input));
+  return { ...scoreSignals(detectSignals(input)), source: 'heuristic' };
 };

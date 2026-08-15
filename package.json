@@ -1,6 +1,6 @@
 {
   "name": "strata",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "Digs past the noise commits to the decision that actually put a line there.",
@@ -12,6 +12,8 @@
   },
   "scripts": {
     "strata": "node src/cli.ts",
+    "fixture": "./test/make-fixture.sh /tmp/strata-fixture",
+    "eval": "node test/eval.ts",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

@@ -1,0 +1,310 @@
+/**
+ * A minimal chat client, written against the OpenAI-compatible
+ * `/chat/completions` shape that every free provider worth using now speaks.
+ *
+ * Deliberately raw `fetch` rather than an SDK. The whole point of v0.2 is to
+ * learn what the request and response actually look like, where a small model
+ * breaks its output contract, and what a 429 from a free tier does to a loop.
+ * An SDK would hide all three. It also keeps runtime dependencies at zero.
+ */
+
+export type ProviderId = 'groq' | 'cerebras' | 'gemini' | 'openrouter' | 'ollama' | 'mock';
+
+export type ProviderPreset = {
+  id: ProviderId;
+  label: string;
+  baseUrl: string;
+  /** Environment variable holding the key, or null when none is needed. */
+  envKey: string | null;
+  defaultModel: string;
+  note: string;
+};
+
+/**
+ * Model ids drift faster than anything else here. Override with STRATA_MODEL
+ * rather than editing this table, and check the provider's model list if a
+ * request comes back 404.
+ */
+export const PROVIDERS: Record<ProviderId, ProviderPreset> = {
+  groq: {
+    id: 'groq',
+    label: 'Groq',
+    baseUrl: 'https://api.groq.com/openai/v1',
+    envKey: 'GROQ_API_KEY',
+    defaultModel: 'llama-3.3-70b-versatile',
+    note: 'free tier, very fast — the best default for a loop',
+  },
+  cerebras: {
+    id: 'cerebras',
+    label: 'Cerebras',
+    baseUrl: 'https://api.cerebras.ai/v1',
+    envKey: 'CEREBRAS_API_KEY',
+    defaultModel: 'llama-3.3-70b',
+    note: 'free tier, fast',
+  },
+  gemini: {
+    id: 'gemini',
+    label: 'Google AI Studio',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    envKey: 'GEMINI_API_KEY',
+    defaultModel: 'gemini-2.0-flash',
+    note: 'free tier, generous daily quota',
+  },
+  openrouter: {
+    id: 'openrouter',
+    label: 'OpenRouter',
+    baseUrl: 'https://openrouter.ai/api/v1',
+    envKey: 'OPENROUTER_API_KEY',
+    defaultModel: 'deepseek/deepseek-chat-v3-0324:free',
+    note: 'many models behind one key; :free variants are rate-limited',
+  },
+  ollama: {
+    id: 'ollama',
+    label: 'Ollama (local)',
+    baseUrl: 'http://localhost:11434/v1',
+    envKey: null,
+    defaultModel: 'qwen3:4b',
+    note: 'offline and unlimited; small models fail loudly, which is useful',
+  },
+  mock: {
+    id: 'mock',
+    label: 'Mock',
+    baseUrl: '',
+    envKey: null,
+    defaultModel: 'mock',
+    note: 'no network — exercises the harness without spending quota',
+  },
+};
+
+/** Auto-detection order. Ollama is excluded: we cannot probe it cheaply. */
+const DETECT_ORDER: ProviderId[] = ['groq', 'cerebras', 'gemini', 'openrouter'];
+
+export type ModelConfig = {
+  provider: ProviderPreset;
+  model: string;
+  apiKey: string | null;
+  timeoutMs: number;
+  maxAttempts: number;
+};
+
+export class ModelError extends Error {
+  status: number | undefined;
+  retriable: boolean;
+  constructor(message: string, opts: { status?: number; retriable?: boolean } = {}) {
+    super(message);
+    this.name = 'ModelError';
+    this.status = opts.status;
+    this.retriable = opts.retriable ?? false;
+  }
+}
+
+/**
+ * Work out which provider to talk to.
+ *
+ * Explicit `--provider` wins, then STRATA_PROVIDER, then whichever key is in
+ * the environment. Returns null when nothing is configured, so callers can
+ * fall back to the heuristics instead of failing.
+ */
+export function resolveModelConfig(explicit?: string): ModelConfig | null {
+  const requested = explicit ?? process.env['STRATA_PROVIDER'];
+
+  let preset: ProviderPreset | undefined;
+  if (requested !== undefined && requested !== '') {
+    preset = PROVIDERS[requested as ProviderId];
+    if (!preset) {
+      throw new ModelError(
+        `unknown provider '${requested}' — try one of: ${Object.keys(PROVIDERS).join(', ')}`,
+      );
+    }
+  } else {
+    const found = DETECT_ORDER.find((id) => {
+      const key = PROVIDERS[id].envKey;
+      return key !== null && (process.env[key] ?? '') !== '';
+    });
+    if (found === undefined) return null;
+    preset = PROVIDERS[found];
+  }
+
+  const apiKey = preset.envKey === null ? null : (process.env[preset.envKey] ?? '');
+  if (preset.envKey !== null && apiKey === '') {
+    throw new ModelError(`${preset.label} needs ${preset.envKey} in the environment`);
+  }
+
+  return {
+    provider: preset,
+    model: process.env['STRATA_MODEL'] ?? preset.defaultModel,
+    apiKey: apiKey === '' ? null : apiKey,
+    timeoutMs: Number(process.env['STRATA_TIMEOUT_MS'] ?? 30_000),
+    maxAttempts: Number(process.env['STRATA_MAX_ATTEMPTS'] ?? 3),
+  };
+}
+
+export type ChatRequest = {
+  system: string;
+  user: string;
+  temperature?: number;
+  maxTokens?: number;
+};
+
+export type ChatResult = {
+  text: string;
+  ms: number;
+  model: string;
+  promptTokens: number | undefined;
+  completionTokens: number | undefined;
+};
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Free tiers rate-limit aggressively and say so precisely. Honouring
+ * Retry-After is the difference between a loop that finishes and one that
+ * spends its budget being told to go away.
+ */
+function backoffMs(attempt: number, retryAfter: string | null): number {
+  if (retryAfter !== null) {
+    const seconds = Number(retryAfter);
+    if (Number.isFinite(seconds)) return Math.min(seconds * 1000, 60_000);
+  }
+  return Math.min(2 ** attempt * 500, 8_000);
+}
+
+export async function chat(req: ChatRequest, cfg: ModelConfig): Promise<ChatResult> {
+  if (cfg.provider.id === 'mock') return mockChat(req);
+
+  const url = `${cfg.provider.baseUrl}/chat/completions`;
+  const headers: Record<string, string> = { 'content-type': 'application/json' };
+  if (cfg.apiKey !== null) headers['authorization'] = `Bearer ${cfg.apiKey}`;
+
+  const body = JSON.stringify({
+    model: cfg.model,
+    temperature: req.temperature ?? 0,
+    max_tokens: req.maxTokens ?? 300,
+    // Portable across all six providers. Stricter json_schema support is
+    // uneven, so the schema lives in the prompt and is checked on our side.
+    response_format: { type: 'json_object' },
+    messages: [
+      { role: 'system', content: req.system },
+      { role: 'user', content: req.user },
+    ],
+  });
+
+  let lastError: ModelError | null = null;
+
+  for (let attempt = 0; attempt < cfg.maxAttempts; attempt += 1) {
+    const started = Date.now();
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers,
+        body,
+        signal: AbortSignal.timeout(cfg.timeoutMs),
+      });
+
+      if (!res.ok) {
+        const detail = (await res.text()).slice(0, 400);
+        const retriable = res.status === 429 || res.status >= 500;
+        lastError = new ModelError(`${cfg.provider.label} returned ${res.status}: ${detail}`, {
+          status: res.status,
+          retriable,
+        });
+        if (!retriable) throw lastError;
+        await sleep(backoffMs(attempt, res.headers.get('retry-after')));
+        continue;
+      }
+
+      const json = (await res.json()) as {
+        choices?: { message?: { content?: string } }[];
+        usage?: { prompt_tokens?: number; completion_tokens?: number };
+      };
+      const text = json.choices?.[0]?.message?.content;
+      if (typeof text !== 'string' || text.trim() === '') {
+        throw new ModelError(`${cfg.provider.label} returned an empty completion`);
+      }
+
+      return {
+        text,
+        ms: Date.now() - started,
+        model: cfg.model,
+        promptTokens: json.usage?.prompt_tokens,
+        completionTokens: json.usage?.completion_tokens,
+      };
+    } catch (err) {
+      if (err instanceof ModelError && !err.retriable) throw err;
+      const isTimeout = err instanceof Error && err.name === 'TimeoutError';
+      const isNetwork = err instanceof TypeError;
+      if (!isTimeout && !isNetwork && !(err instanceof ModelError)) throw err;
+
+      lastError =
+        err instanceof ModelError
+          ? err
+          : new ModelError(
+              isTimeout
+                ? `${cfg.provider.label} timed out after ${cfg.timeoutMs}ms`
+                : `could not reach ${cfg.provider.label} at ${cfg.provider.baseUrl}`,
+              { retriable: true },
+            );
+      await sleep(backoffMs(attempt, null));
+    }
+  }
+
+  throw lastError ?? new ModelError(`${cfg.provider.label} failed after ${cfg.maxAttempts} tries`);
+}
+
+/**
+ * A stand-in that never touches the network.
+ *
+ * It answers from the same evidence the real prompt carries, so the pipeline,
+ * the parser and the eval harness can all be exercised without a key.
+ *
+ * STRATA_MOCK selects the failure being rehearsed:
+ *   normal           plausible verdicts from the same evidence
+ *   malformed        prose instead of JSON, to check the repair path repairs
+ *   always-cosmetic  never stops, to check the depth cap holds
+ *   always-semantic  stops immediately, to check shadow disagreements record
+ */
+async function mockChat(req: ChatRequest): Promise<ChatResult> {
+  const mode = process.env['STRATA_MOCK'] ?? 'normal';
+  await sleep(5);
+
+  const fixed = (kind: 'cosmetic' | 'semantic'): ChatResult => ({
+    text: JSON.stringify({ kind, confidence: 0.99, reason: `mock is pinned to ${kind}` }),
+    ms: 5,
+    model: 'mock',
+    promptTokens: 0,
+    completionTokens: 0,
+  });
+
+  if (mode === 'always-cosmetic') return fixed('cosmetic');
+  if (mode === 'always-semantic') return fixed('semantic');
+
+  if (mode === 'malformed') {
+    return {
+      text: 'Sure! I think this commit is cosmetic because it only reformats things.',
+      ms: 5,
+      model: 'mock',
+      promptTokens: 0,
+      completionTokens: 0,
+    };
+  }
+
+  const novelSection = req.user.split('NOVEL LINES')[1] ?? '';
+  const hasNovelCode = /^\s*\+/m.test(novelSection);
+  const subject = /subject:\s*(.*)/.exec(req.user)?.[1] ?? '';
+  const housekeeping = /^(chore|style|ci|build|docs|test)[(:]/i.test(subject);
+
+  const kind = hasNovelCode && !housekeeping ? 'semantic' : 'cosmetic';
+  const reason = hasNovelCode
+    ? housekeeping
+      ? 'housekeeping subject despite new lines in range'
+      : 'new code appears in the traced range'
+    : 'nothing new in the traced range';
+
+  return {
+    text: JSON.stringify({ kind, confidence: 0.8, reason }),
+    ms: 5,
+    model: 'mock',
+    promptTokens: 0,
+    completionTokens: 0,
+  };
+}

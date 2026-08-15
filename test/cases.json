@@ -1,0 +1,40 @@
+{
+  "$comment": "Ground truth for the descent. $FIXTURE resolves to --fixture, $HOME to your home directory. Cases whose repo is missing are skipped, not failed.",
+  "cases": [
+    {
+      "id": "prettier-over-fix",
+      "repo": "$FIXTURE",
+      "target": "src/auth/session.js:3",
+      "expect": { "subjectContains": "widen refresh window" },
+      "why": "A prettier run rewrote the line without changing it. Both classifiers should peel it."
+    },
+    {
+      "id": "rename-over-fix",
+      "repo": "$FIXTURE",
+      "target": "src/http/retry.js:3",
+      "expect": { "subjectContains": "back off exponentially" },
+      "why": "A plain-language rename commit introduces a line the heuristics have never seen, so they stop there. Needs a reader to tell a rename from a behaviour change."
+    },
+    {
+      "id": "bot-sweep-over-fix",
+      "repo": "$FIXTURE",
+      "target": "src/util/format.js:2",
+      "expect": { "subjectContains": "pad single-digit minutes" },
+      "why": "A bot's repo-wide reformat. Author and whitespace signals should both catch it."
+    },
+    {
+      "id": "reindent-over-fix",
+      "repo": "$FIXTURE",
+      "target": "src/api/client.js:2",
+      "expect": { "subjectContains": "Bump the request timeout" },
+      "why": "Whitespace-only change over a real one, under a plain-language subject on the answer."
+    },
+    {
+      "id": "private-repo-cursor-class",
+      "repo": "$PRIVATE_REPO",
+      "target": "src/app/Table.tsx:189",
+      "expect": { "subjectContains": "Add list filter" },
+      "why": "Real repo, no conventional prefixes. 'Apply review fixes' only added cursor-pointer to a class string, but it is a new line the heuristics have not seen, so they stop there at 100% confidence. It changed 24 files -- one short of the bulk threshold. The select this styles was created two commits down."
+    }
+  ]
+}

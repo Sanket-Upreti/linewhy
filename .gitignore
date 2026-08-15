@@ -1,6 +1,9 @@
 node_modules/
 *.log
 .DS_Store
+
+# Shadow-mode disagreement log. Local evidence, not shared state.
+.strata/
 .env
 .env.*
 !.env.example

@@ -2,18 +2,21 @@
 
 /**
  * strata — dig past the noise commits to the decision behind a line.
- *
- * v0.1 is deliberately model-free. Everything here is git plumbing plus
- * heuristics, so the layer the model eventually sits on is already trustworthy.
  */
 
 import { heuristicClassifier } from './classify.ts';
+import { makeModelClassifier } from './classify-model.ts';
+import { DEFAULT_LOG_PATH, makeShadowClassifier } from './classify-shadow.ts';
 import { DEFAULT_MAX_DEPTH, descend } from './descend.ts';
 import { GitError, fileLineCount, repoRoot, resolveTracked } from './git.ts';
+import { ModelError, PROVIDERS, resolveModelConfig } from './model.ts';
 import { renderDescent } from './render.ts';
-import type { Target } from './types.ts';
+import type { Classifier, Target } from './types.ts';
 
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
+
+const CLASSIFIERS = ['auto', 'heuristic', 'model', 'shadow'] as const;
+type ClassifierName = (typeof CLASSIFIERS)[number];
 
 const USAGE = `strata ${VERSION} — why is this line here?
 
@@ -22,15 +25,32 @@ usage
   strata why <file>:<start>-<end>
 
 options
-  -C, --repo <path>   repository to inspect (default: current directory)
-  -d, --depth <n>     maximum layers to peel (default: ${DEFAULT_MAX_DEPTH})
-      --json          emit the descent as JSON
-  -h, --help          show this
-  -v, --version       print version
+  -C, --repo <path>       repository to inspect (default: current directory)
+  -d, --depth <n>         maximum layers to peel (default: ${DEFAULT_MAX_DEPTH})
+      --classifier <how>  ${CLASSIFIERS.join(' | ')} (default: auto)
+      --provider <id>     ${Object.keys(PROVIDERS).join(' | ')}
+      --model <id>        model name, overriding the provider default
+      --log <path>        where shadow disagreements are appended
+                          (default: ${DEFAULT_LOG_PATH})
+      --no-log            keep disagreements out of the filesystem
+      --json              emit the descent as JSON
+  -h, --help              show this
+  -v, --version           print version
+
+classifiers
+  heuristic  signals only, no network, no key needed
+  model      a model decides; needs a provider key
+  shadow     model decides, heuristics run alongside, disagreements recorded
+  auto       shadow when a provider is configured, heuristic otherwise
+
+A key is read from the environment or a .env file in the working directory.
+Set GROQ_API_KEY, CEREBRAS_API_KEY, GEMINI_API_KEY or OPENROUTER_API_KEY, or
+run --provider ollama for a local model.
 
 examples
   strata why src/lib/auth.ts:142
-  strata why src/app/page.tsx:40-52 --depth 20
+  strata why src/app/page.tsx:40-52 --depth 25 --classifier heuristic
+  strata why src/lib/auth.ts:142 --provider ollama --model qwen3:4b
 `;
 
 type Args = {
@@ -38,6 +58,10 @@ type Args = {
   spec: string | undefined;
   repo: string;
   depth: number;
+  classifier: ClassifierName;
+  provider: string | undefined;
+  model: string | undefined;
+  logPath: string | null;
   json: boolean;
   help: boolean;
   version: boolean;
@@ -51,12 +75,21 @@ function parseArgs(argv: string[]): Args {
     spec: undefined,
     repo: process.cwd(),
     depth: DEFAULT_MAX_DEPTH,
+    classifier: 'auto',
+    provider: undefined,
+    model: undefined,
+    logPath: DEFAULT_LOG_PATH,
     json: false,
     help: false,
     version: false,
   };
 
   const positional: string[] = [];
+
+  const takeValue = (flag: string, value: string | undefined): string => {
+    if (value === undefined) throw new UsageError(`${flag} needs a value`);
+    return value;
+  };
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i] as string;
@@ -67,12 +100,24 @@ function parseArgs(argv: string[]): Args {
       args.version = true;
     } else if (arg === '--json') {
       args.json = true;
+    } else if (arg === '--no-log') {
+      args.logPath = null;
     } else if (arg === '-C' || arg === '--repo') {
-      const value = argv[++i];
-      if (value === undefined) throw new UsageError(`${arg} needs a path`);
-      args.repo = value;
+      args.repo = takeValue(arg, argv[++i]);
+    } else if (arg === '--log') {
+      args.logPath = takeValue(arg, argv[++i]);
+    } else if (arg === '--provider') {
+      args.provider = takeValue(arg, argv[++i]);
+    } else if (arg === '--model') {
+      args.model = takeValue(arg, argv[++i]);
+    } else if (arg === '--classifier') {
+      const value = takeValue(arg, argv[++i]);
+      if (!(CLASSIFIERS as readonly string[]).includes(value)) {
+        throw new UsageError(`--classifier must be one of: ${CLASSIFIERS.join(', ')}`);
+      }
+      args.classifier = value as ClassifierName;
     } else if (arg === '-d' || arg === '--depth') {
-      const value = argv[++i];
+      const value = takeValue(arg, argv[++i]);
       const n = Number(value);
       if (!Number.isInteger(n) || n < 1) throw new UsageError(`${arg} needs a positive integer`);
       args.depth = n;
@@ -106,6 +151,51 @@ function parseSpec(spec: string): { path: string; start: number; end: number } {
   return { path, start, end };
 }
 
+export type ChosenClassifier = {
+  classify: Classifier;
+  label: string;
+};
+
+function chooseClassifier(args: Args, repo: string): ChosenClassifier {
+  if (args.model !== undefined) process.env['STRATA_MODEL'] = args.model;
+
+  if (args.classifier === 'heuristic') {
+    return { classify: heuristicClassifier, label: 'heuristic' };
+  }
+
+  const cfg = resolveModelConfig(args.provider);
+
+  if (cfg === null) {
+    if (args.classifier === 'auto') {
+      return { classify: heuristicClassifier, label: 'heuristic (no provider configured)' };
+    }
+    throw new UsageError(
+      `--classifier ${args.classifier} needs a provider. Set one of ` +
+        `GROQ_API_KEY, CEREBRAS_API_KEY, GEMINI_API_KEY, OPENROUTER_API_KEY ` +
+        `in the environment or a .env file, or pass --provider ollama.`,
+    );
+  }
+
+  // Heuristics stand in whenever the model cannot answer, so a rate limit
+  // degrades the result instead of ending the run.
+  const model = makeModelClassifier(cfg, { fallback: heuristicClassifier });
+  const where = `${cfg.provider.label} · ${cfg.model}`;
+
+  if (args.classifier === 'model') {
+    return { classify: model, label: `model (${where})` };
+  }
+
+  return {
+    classify: makeShadowClassifier({
+      primary: model,
+      shadow: heuristicClassifier,
+      logPath: args.logPath,
+      repo,
+    }),
+    label: `shadow (${where})`,
+  };
+}
+
 async function main(): Promise<number> {
   const args = parseArgs(process.argv.slice(2));
 
@@ -118,7 +208,7 @@ async function main(): Promise<number> {
     return 0;
   }
   if (args.command !== 'why') {
-    throw new UsageError(`unknown command '${args.command}' — v0.1 only knows 'why'`);
+    throw new UsageError(`unknown command '${args.command}' — v0.2 only knows 'why'`);
   }
   if (args.spec === undefined) {
     throw new UsageError("'why' needs a <file>:<line> target");
@@ -133,19 +223,28 @@ async function main(): Promise<number> {
     throw new UsageError(`${file} has ${lineCount} lines at HEAD, asked for ${start}`);
   }
 
+  const chosen = chooseClassifier(args, root);
   const target: Target = { file, start, end: Math.min(end, lineCount) };
   const result = await descend(target, {
     root,
-    classify: heuristicClassifier,
+    classify: chosen.classify,
     maxDepth: args.depth,
   });
 
   if (args.json) {
-    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    process.stdout.write(`${JSON.stringify({ ...result, classifier: chosen.label }, null, 2)}\n`);
   } else {
-    process.stdout.write(renderDescent(result));
+    process.stdout.write(renderDescent(result, { classifier: chosen.label }));
   }
   return 0;
+}
+
+// Config comes from .env when present, so a key does not have to be exported
+// into every shell. Absent file is the normal case, not an error.
+try {
+  process.loadEnvFile();
+} catch {
+  /* no .env here */
 }
 
 try {
@@ -157,6 +256,9 @@ try {
   } else if (err instanceof GitError) {
     process.stderr.write(`strata: ${err.message}\n`);
     process.exitCode = 1;
+  } else if (err instanceof ModelError) {
+    process.stderr.write(`strata: ${err.message}\n`);
+    process.exitCode = 3;
   } else {
     throw err;
   }

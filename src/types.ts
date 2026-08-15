@@ -48,10 +48,24 @@ export type Signal = {
   detail: string;
 };
 
+export type VerdictSource =
+  | 'heuristic'
+  /** A model answered. */
+  | 'model'
+  /** The model was asked and could not deliver; heuristics stood in. */
+  | 'model-fallback';
+
 export type Verdict = {
   kind: 'cosmetic' | 'semantic';
   confidence: number;
   signals: Signal[];
+  source?: VerdictSource;
+  /** Wall time spent classifying, when a model was involved. */
+  ms?: number;
+  /** How many requests it took to get parseable output. */
+  attempts?: number;
+  /** Set in shadow mode when the two classifiers reached different verdicts. */
+  disagreedWith?: { kind: 'cosmetic' | 'semantic'; confidence: number; detail: string };
 };
 
 export type ClassifyInput = {
