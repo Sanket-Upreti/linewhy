@@ -1,0 +1,112 @@
+/**
+ * Terminal output for a descent — a core sample read top to bottom.
+ */
+
+import type { Descent, Layer, Signal } from './types.ts';
+
+const useColor =
+  process.env['NO_COLOR'] === undefined &&
+  process.env['TERM'] !== 'dumb' &&
+  process.stdout.isTTY === true;
+
+const paint = (code: string) => (s: string) => (useColor ? `\x1b[${code}m${s}\x1b[0m` : s);
+
+const dim = paint('2');
+const bold = paint('1');
+const accent = paint('36');
+const brass = paint('33');
+
+const LABEL_WIDTH = 9;
+
+function label(text: string): string {
+  return text.padStart(LABEL_WIDTH);
+}
+
+function strongest(signals: Signal[], votes: Signal['votes']): Signal | undefined {
+  return signals
+    .filter((s) => s.votes === votes)
+    .sort((a, b) => b.weight - a.weight)
+    .at(0);
+}
+
+function pct(n: number): string {
+  return `${Math.round(n * 100)}%`;
+}
+
+function depthLabel(layer: Layer, isBedrock: boolean): string {
+  if (isBedrock) return 'BEDROCK';
+  if (layer.depth === 0) return 'HEAD';
+  return `-${layer.depth}`;
+}
+
+export function renderDescent(d: Descent): string {
+  const out: string[] = [];
+  const { target } = d;
+  const range = target.start === target.end ? `${target.start}` : `${target.start}-${target.end}`;
+
+  out.push('');
+  out.push(`  ${bold(`${target.file}:${range}`)}`);
+  out.push('');
+
+  for (const [i, text] of d.source.slice(0, 5).entries()) {
+    const n = String(target.start + i).padStart(6);
+    out.push(`${dim(n)} ${dim('│')} ${text}`);
+  }
+  if (d.source.length > 5) out.push(`${dim('     …')}`);
+  out.push('');
+
+  if (d.layers.length === 0) {
+    out.push(`  ${brass('No commits touch this line range.')}`);
+    out.push('');
+    return out.join('\n');
+  }
+
+  for (const layer of d.layers) {
+    const isBedrock = d.bedrock?.commit.sha === layer.commit.sha;
+    const marker = isBedrock ? accent('●') : dim('○');
+    const tag = isBedrock ? accent(label('BEDROCK')) : brass(label(depthLabel(layer, false)));
+    const sha = isBedrock ? bold(layer.commit.short) : dim(layer.commit.short);
+    const subject = isBedrock ? layer.commit.subject : dim(layer.commit.subject);
+
+    out.push(`${tag}  ${marker}  ${sha}  ${subject}`);
+
+    const gutter = ' '.repeat(LABEL_WIDTH + 3);
+    const reason = strongest(layer.verdict.signals, layer.verdict.kind);
+    const because = reason ? ` · ${reason.detail}` : '';
+
+    if (isBedrock) {
+      // Bedrock is usually bedrock because it looked semantic. It can also be
+      // bedrock only because history ran out, and saying "peeled" under a
+      // BEDROCK label would be a lie about which of those happened.
+      const word =
+        layer.verdict.kind === 'semantic' ? 'semantic' : 'cosmetic, but nothing older exists';
+      const date = layer.commit.date.slice(0, 10);
+      const files = `${layer.shape.filesChanged} file${layer.shape.filesChanged === 1 ? '' : 's'}`;
+      out.push(`${gutter}${dim(`${layer.commit.author} · ${date} · ${files}`)}`);
+      out.push(`${gutter}${accent(word)}${dim(`${because} (${pct(layer.verdict.confidence)})`)}`);
+      out.push(`${gutter}${dim(layer.commit.sha)}`);
+    } else {
+      out.push(
+        `${gutter}${dim('╎')} ${dim(`peeled${because} (${pct(layer.verdict.confidence)})`)}`,
+      );
+    }
+  }
+
+  out.push('');
+
+  const peeled = d.layers.length - (d.bedrock ? 1 : 0);
+  const plural = peeled === 1 ? 'layer' : 'layers';
+  const tail: Record<Descent['stoppedBecause'], string> = {
+    bedrock:
+      peeled === 0
+        ? 'the surface commit is bedrock — nothing to peel'
+        : `peeled ${peeled} ${plural} to reach bedrock`,
+    'history-exhausted':
+      'history ends here — these lines were introduced by the oldest commit shown',
+    'depth-cap': `hit the depth cap after ${d.layers.length} layers · nothing semantic found, try --depth`,
+  };
+  out.push(`  ${dim(tail[d.stoppedBecause])}`);
+  out.push('');
+
+  return out.join('\n');
+}

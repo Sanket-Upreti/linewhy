@@ -1,0 +1,21 @@
+{
+  "name": "strata",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Digs past the noise commits to the decision that actually put a line there.",
+  "bin": {
+    "strata": "./src/cli.ts"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "strata": "node src/cli.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^24.3.0",
+    "typescript": "^5.9.2"
+  }
+}

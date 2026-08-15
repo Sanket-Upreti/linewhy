@@ -1,0 +1,27 @@
+{
+  "compilerOptions": {
+    "target": "esnext",
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "lib": ["esnext"],
+    "types": ["node"],
+
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+
+    // Node runs these files directly via type stripping, so the source must
+    // contain nothing the stripper cannot erase in place: no enums, no
+    // namespaces, no parameter properties, no decorators.
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+
+    // Imports carry explicit .ts extensions because Node resolves the real file.
+    "allowImportingTsExtensions": true,
+    "rewriteRelativeImportExtensions": true,
+
+    "noEmit": true,
+    "skipLibCheck": true
+  },
+  "include": ["src"]
+}
