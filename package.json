@@ -14,6 +14,7 @@
     "strata": "node src/cli.ts",
     "fixture": "./test/make-fixture.sh /tmp/strata-fixture",
     "eval": "node test/eval.ts",
+    "test": "node --test test/*.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

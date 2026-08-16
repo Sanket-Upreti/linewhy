@@ -246,6 +246,19 @@ const budgets = new Map<string, Budget>();
 const DEFAULT_COST_TOKENS = 1500;
 
 /**
+ * Does this 429 body describe a per-day quota rather than a per-minute one?
+ *
+ * The distinction decides whether waiting is worth anything. Providers phrase
+ * it differently and neither phrasing is in a header: Groq writes "tokens per
+ * day (TPD)" with spaces, Google writes
+ * "GenerateRequestsPerDayPerProjectPerModel-FreeTier" without any. An earlier
+ * spaced-only pattern matched Groq and silently missed Google entirely.
+ */
+export function isDailyLimit(detail: string): boolean {
+  return /\bper.?day\b|PerDay|\bTPD\b|\bRPD\b/i.test(detail);
+}
+
+/**
  * Providers report reset windows as a compound duration: "2h8m9.599s",
  * "185ms", "7.66s". A bare number means seconds.
  */
@@ -452,10 +465,7 @@ export async function chat(req: ChatRequest, cfg: ModelConfig): Promise<ChatResu
           learnInterval(cfg.provider.id);
         }
 
-        // Groq says "tokens per day (TPD)"; Google says
-        // "GenerateRequestsPerDayPerProjectPerModel-FreeTier" with no spaces,
-        // which the spaced pattern missed entirely.
-        const daily = res.status === 429 && /\bper.?day\b|PerDay|\bTPD\b|\bRPD\b/i.test(detail);
+        const daily = res.status === 429 && isDailyLimit(detail);
         const retriable = !daily && (res.status === 429 || res.status >= 500);
 
         lastError = new ModelError(

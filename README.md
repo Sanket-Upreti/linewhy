@@ -47,6 +47,7 @@ that turned out to be wrong along the way.
 - [The heuristic classifier](#the-heuristic-classifier)
 - [Using a model](#using-a-model)
 - [Shadow mode](#shadow-mode)
+- [Testing](#testing)
 - [The eval harness](#the-eval-harness)
 - [Project layout](#project-layout)
 - [Extending it](#extending-it)
@@ -552,6 +553,30 @@ cases for you while you use the tool normally. Promote them into
 They run sequentially, not in parallel: the heuristics are free and local while
 the model is rate-limited, so racing them would spend quota to save nothing.
 
+## Testing
+
+Two layers, and they answer different questions.
+
+```sh
+npm test          # is the code right?      offline, ~0.2s
+npm run eval      # is the judgement good?  offline on heuristics
+```
+
+`npm test` is `node --test` — no framework, no dependencies. It covers the
+parsers and the scoring, which is where the bugs have actually been: the
+lopsided-hunk handling in `novelLines()`, the `185ms`-is-not-185-minutes trap in
+`parseResetDuration()`, the fences and prose that `parseVerdict()` has to
+survive, and `isDailyLimit()`, which shipped matching Groq's `tokens per day`
+while silently missing Google's `PerDayPerProjectPerModel`. Each case is a bug
+that happened or a shape seen in the wild, not coverage for its own sake.
+
+It runs offline in a fifth of a second, so run it on every change.
+
+A passing eval is not a passing build. For most of a day `--provider gemini`
+was returning 404 on every call and quietly degrading to heuristics, while the
+eval reported a perfectly healthy 4/8 — because nothing exercised that path and
+the score it prints is a measure of judgement, not of plumbing.
+
 ## The eval harness
 
 ```sh
@@ -640,6 +665,8 @@ strata/
 └── test/
     ├── make-fixture.sh     builds a repo with known strata
     ├── cases.json          ground truth
+    ├── parse.test.ts       parsers of git, provider and model output
+    ├── classify.test.ts    novelLines, signals, noisy-OR scoring
     └── eval.ts             scores classifiers against it
 ```
 
@@ -696,6 +723,17 @@ filesystem; a file git does not track has no history.
 **`… has N lines at HEAD, asked for M`** — line numbers are validated against
 HEAD, not your working tree. If you have uncommitted edits, your editor's line
 numbers may have drifted from committed reality.
+
+**`ERR_UNKNOWN_FILE_EXTENSION: Unknown file extension ".ts"`** — an older Node
+picked up the command. There is no build step here; running from source depends
+on Node's own type stripping, which needs 24 or newer. Check with
+`node --version`, and if it disagrees with `mise.toml` your shell is not using
+the pinned toolchain — `mise install && eval "$(mise activate zsh)"`.
+
+**`strata: no such directory: …`** — `--repo`/`-C` points at a path that does
+not exist. Node reports a bad working directory and a missing `git` binary with
+the same `ENOENT`, so this message distinguishes them; if git really is
+missing, it says that instead.
 
 **Node runs but complains about the syntax** — you are on a Node older than 24.
 Check `node -v`; if mise is not active in your shell, use `mise exec -- node`.
