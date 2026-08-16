@@ -26,6 +26,7 @@ import { heuristicClassifier } from '../src/classify.ts';
 import { makeModelClassifier } from '../src/classify-model.ts';
 import { descend } from '../src/descend.ts';
 import { fileLineCount, repoRoot, resolveTracked } from '../src/git.ts';
+import { reportRetriesToStderr, resetRetryStats, retryStats } from '../src/model.ts';
 import { resolveModelConfig } from '../src/model.ts';
 import type { Classifier, Layer } from '../src/types.ts';
 
@@ -208,6 +209,8 @@ async function main(): Promise<number> {
   if (provider !== undefined) process.env['STRATA_PROVIDER'] = provider;
   if (model !== undefined) process.env['STRATA_MODEL'] = model;
 
+  reportRetriesToStderr();
+
   const raw = await readFile(join(HERE, 'cases.json'), 'utf8');
   const { cases } = JSON.parse(raw) as { cases: Case[] };
 
@@ -230,6 +233,10 @@ async function main(): Promise<number> {
     }
 
     process.stdout.write(`\n${name}${runs > 1 ? `  ·  ${runs} runs` : ''}\n${'─'.repeat(72)}\n`);
+
+    // Per classifier, so comparing heuristic against model does not blame one
+    // for the other's throttling.
+    resetRetryStats();
 
     const allRuns: Outcome[][] = [];
     for (let run = 1; run <= runs; run += 1) {
@@ -262,6 +269,11 @@ async function main(): Promise<number> {
     if (skipped > 0) bits.push(`${skipped} skipped`);
     if (errored > 0) bits.push(`${errored} errored`);
     bits.push(`${totalMs}ms`);
+    // Separated from the wall-clock number on purpose: a slow run caused by a
+    // free tier throttling is a different problem from a slow classifier.
+    if (retryStats.retries > 0) {
+      bits.push(`${retryStats.retries} retries, ${(retryStats.waitedMs / 1000).toFixed(1)}s throttled`);
+    }
     process.stdout.write(`${'─'.repeat(72)}\n  ${bits.join(' · ')}\n`);
 
     // A flaky case is not a pass, however often it happened to land right.

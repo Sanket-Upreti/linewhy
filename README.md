@@ -30,6 +30,10 @@ $ node src/cli.ts why src/auth/session.js:3
 It runs with **no API key and no network** on heuristics alone, and with a model
 when one is configured. Both answer the same question behind the same interface.
 
+This file is how to use it. **[WORKING.md](WORKING.md)** is how it works inside
+— the git subtleties, the classifier contract, the model loop, and the things
+that turned out to be wrong along the way.
+
 ---
 
 ## Contents
@@ -452,6 +456,30 @@ present and backs off exponentially when it is not. Retries apply to 429 and
 5xx only; a 401 fails immediately, because retrying a bad key is just spending
 time to be told the same thing.
 
+Waiting is reported rather than hidden, because on a free tier most of a slow
+run is sleep, and a throttled run and a hung one otherwise look identical from
+outside. Each backoff prints one line to **stderr** — never stdout, so `--json`
+stays clean:
+
+```
+strata: Groq rate-limited — waiting 60.0s, then attempt 2/3
+```
+
+and the totals land in the footer, kept separate from the wall clock so a slow
+classifier is distinguishable from a slow provider:
+
+```
+classifier: model (Groq · llama-3.3-70b-versatile) · 8 calls · 4210ms · 6 retries (12.0s waiting)
+```
+
+The eval footer reports the same as `6 retries, 12.0s throttled`, reset per
+classifier so comparing heuristics against a model does not blame one for the
+other's throttling.
+
+A `Retry-After: 60` on every request means the quota is exhausted rather than
+merely paced — at that point `STRATA_MAX_ATTEMPTS=1` fails fast instead of
+sleeping two minutes per commit to be refused anyway.
+
 ## Shadow mode
 
 ```sh
@@ -550,6 +578,7 @@ strata/
 ├── mise.toml               node 26.7.0
 ├── tsconfig.json           strict + erasableSyntaxOnly (Node must be able to run it)
 ├── .env.example            provider keys
+├── WORKING.md              how the internals work, and why they are shaped that way
 ├── src/
 │   ├── cli.ts              arguments, target validation, classifier choice, exit codes
 │   ├── git.ts              every `git` invocation and all output parsing

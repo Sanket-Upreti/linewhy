@@ -9,7 +9,7 @@ import { makeModelClassifier } from './classify-model.ts';
 import { DEFAULT_LOG_PATH, makeShadowClassifier } from './classify-shadow.ts';
 import { DEFAULT_MAX_DEPTH, descend } from './descend.ts';
 import { GitError, fileLineCount, repoRoot, resolveTracked } from './git.ts';
-import { ModelError, PROVIDERS, resolveModelConfig } from './model.ts';
+import { ModelError, PROVIDERS, reportRetriesToStderr, resolveModelConfig } from './model.ts';
 import { renderDescent } from './render.ts';
 import type { Classifier, Target } from './types.ts';
 
@@ -175,6 +175,10 @@ function chooseClassifier(args: Args, repo: string): ChosenClassifier {
         `in the environment or a .env file, or pass --provider ollama.`,
     );
   }
+
+  // Say so on stderr when a request is sleeping off a 429. Otherwise a
+  // throttled descent is indistinguishable from a hung one.
+  reportRetriesToStderr();
 
   // Heuristics stand in whenever the model cannot answer, so a rate limit
   // degrades the result instead of ending the run.

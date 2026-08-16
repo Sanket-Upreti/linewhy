@@ -2,6 +2,7 @@
  * Terminal output for a descent — a core sample read top to bottom.
  */
 
+import { retryStats } from './model.ts';
 import type { Descent, Layer, Signal } from './types.ts';
 
 const useColor =
@@ -133,6 +134,10 @@ export function renderDescent(d: Descent, meta?: RenderMeta): string {
     }
     if (disagreements > 0) parts.push(`${disagreements} disagreement${disagreements === 1 ? '' : 's'}`);
     if (fallbacks > 0) parts.push(`${fallbacks} fell back to heuristics`);
+    if (retryStats.retries > 0) {
+      const waited = (retryStats.waitedMs / 1000).toFixed(1);
+      parts.push(`${retryStats.retries} retr${retryStats.retries === 1 ? 'y' : 'ies'} (${waited}s waiting)`);
+    }
     out.push(`  ${dim(parts.join(' · '))}`);
   }
 

@@ -156,6 +156,46 @@ export type ChatResult = {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+export type RetryInfo = {
+  provider: string;
+  /** 1-based index of the attempt that just failed. */
+  attempt: number;
+  maxAttempts: number;
+  waitMs: number;
+  status: number | undefined;
+  reason: string;
+};
+
+/**
+ * Backoff used to be invisible, which made a throttled run and a hung one look
+ * identical from outside: no output, no explanation, just a process sitting
+ * there. On a free tier that is the normal case, not the exceptional one, so it
+ * has to be observable.
+ */
+let retryListener: ((info: RetryInfo) => void) | null = null;
+
+export function onRetry(fn: ((info: RetryInfo) => void) | null): void {
+  retryListener = fn;
+}
+
+/** Totals for the process, so a footer can say how much of a run was waiting. */
+export const retryStats = { retries: 0, waitedMs: 0 };
+
+export function resetRetryStats(): void {
+  retryStats.retries = 0;
+  retryStats.waitedMs = 0;
+}
+
+/** Writes one line per backoff to stderr, leaving stdout clean for --json. */
+export function reportRetriesToStderr(): void {
+  onRetry((info) => {
+    const secs = (info.waitMs / 1000).toFixed(1);
+    process.stderr.write(
+      `strata: ${info.reason} — waiting ${secs}s, then attempt ${info.attempt + 1}/${info.maxAttempts}\n`,
+    );
+  });
+}
+
 /**
  * Free tiers rate-limit aggressively and say so precisely. Honouring
  * Retry-After is the difference between a loop that finishes and one that
@@ -167,6 +207,27 @@ function backoffMs(attempt: number, retryAfter: string | null): number {
     if (Number.isFinite(seconds)) return Math.min(seconds * 1000, 60_000);
   }
   return Math.min(2 ** attempt * 500, 8_000);
+}
+
+async function backoff(
+  cfg: ModelConfig,
+  attempt: number,
+  retryAfter: string | null,
+  status: number | undefined,
+  reason: string,
+): Promise<void> {
+  const waitMs = backoffMs(attempt, retryAfter);
+  retryStats.retries += 1;
+  retryStats.waitedMs += waitMs;
+  retryListener?.({
+    provider: cfg.provider.label,
+    attempt: attempt + 1,
+    maxAttempts: cfg.maxAttempts,
+    waitMs,
+    status,
+    reason,
+  });
+  await sleep(waitMs);
 }
 
 export async function chat(req: ChatRequest, cfg: ModelConfig): Promise<ChatResult> {
@@ -209,7 +270,17 @@ export async function chat(req: ChatRequest, cfg: ModelConfig): Promise<ChatResu
           retriable,
         });
         if (!retriable) throw lastError;
-        await sleep(backoffMs(attempt, res.headers.get('retry-after')));
+        // No point sleeping off a Retry-After we will never act on -- with a
+        // 429 that header can be a full minute.
+        if (attempt === cfg.maxAttempts - 1) break;
+        const label = res.status === 429 ? 'rate-limited' : `HTTP ${res.status}`;
+        await backoff(
+          cfg,
+          attempt,
+          res.headers.get('retry-after'),
+          res.status,
+          `${cfg.provider.label} ${label}`,
+        );
         continue;
       }
 
@@ -244,7 +315,8 @@ export async function chat(req: ChatRequest, cfg: ModelConfig): Promise<ChatResu
                 : `could not reach ${cfg.provider.label} at ${cfg.provider.baseUrl}`,
               { retriable: true },
             );
-      await sleep(backoffMs(attempt, null));
+      if (attempt === cfg.maxAttempts - 1) break;
+      await backoff(cfg, attempt, null, lastError.status, lastError.message);
     }
   }
 
