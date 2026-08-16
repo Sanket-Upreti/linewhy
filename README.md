@@ -103,7 +103,7 @@ that work today:
 | --- | --- | --- |
 | [Groq](https://console.groq.com) | `GROQ_API_KEY` | very fast — the best default for a loop |
 | [Cerebras](https://cloud.cerebras.ai) | `CEREBRAS_API_KEY` | fast |
-| [Google AI Studio](https://aistudio.google.com/apikey) | `GEMINI_API_KEY` | generous daily quota |
+| [Google AI Studio](https://aistudio.google.com/apikey) | `GEMINI_API_KEY` | quota is **per model**; defaults to a lite model for that reason |
 | [OpenRouter](https://openrouter.ai/keys) | `OPENROUTER_API_KEY` | many models, one key |
 | Ollama | none | local; `--provider ollama` |
 
@@ -501,6 +501,12 @@ not.
 strata: Groq token budget low (412 left, next call ~840) — pausing 2.3s for refill
 … 8 calls · 4210ms · 3 paced (6.9s)
 ```
+
+Not every provider publishes a budget. Google's OpenAI-compatible endpoint
+sends neither `Retry-After` nor any `x-ratelimit-*` header, so there is nothing
+to read and nothing to pace against. For those, the first 429 that arrives with
+no metadata attached teaches a **12-second minimum gap** between requests, and
+later calls hold to it rather than rediscovering the limit each time.
 
 **Per-day** limits do not refill, and no header reports them. Groq caps the
 free tier at 100,000 tokens per day and reports exhaustion as an ordinary 429

@@ -47,7 +47,16 @@ export const PROVIDERS: Record<ProviderId, ProviderPreset> = {
     label: 'Google AI Studio',
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
     envKey: 'GEMINI_API_KEY',
-    defaultModel: 'gemini-2.0-flash',
+    // A floating alias on purpose. Google retires dated Gemini ids fast --
+    // gemini-2.0-flash was already 404 by the time this was first used, and
+    // 2.5-flash is closed to new keys -- so a pinned id here ages into a bug.
+    //
+    // Lite rather than full flash because the free quota is per model, and
+    // gemini-flash-latest currently allows twenty requests per DAY, which one
+    // eval run exhausts. A weaker model you can actually call beats a better
+    // one you cannot. Override with --model when the quota is not the binding
+    // constraint.
+    defaultModel: 'gemini-flash-lite-latest',
     note: 'free tier, generous daily quota',
   },
   openrouter: {
@@ -193,6 +202,8 @@ export function resetRetryStats(): void {
   retryStats.paces = 0;
   retryStats.pacedMs = 0;
   budgets.clear();
+  lastRequestAt.clear();
+  minInterval.clear();
 }
 
 /** Writes one line per wait to stderr, leaving stdout clean for --json. */
@@ -275,6 +286,28 @@ function recordBudget(providerId: string, headers: Headers, costTokens: number |
 
 /** Waits for the token bucket to refill if the next call would not fit in it. */
 async function pace(cfg: ModelConfig): Promise<void> {
+  // Learned spacing first: it applies to providers that publish no budget at
+  // all, which is exactly the case recordBudget cannot help with.
+  const gap = minInterval.get(cfg.provider.id);
+  const last = lastRequestAt.get(cfg.provider.id);
+  if (gap !== undefined && last !== undefined) {
+    const waitMs = last + gap - Date.now();
+    if (waitMs > 0) {
+      retryStats.paces += 1;
+      retryStats.pacedMs += waitMs;
+      retryListener?.({
+        provider: cfg.provider.label,
+        kind: 'pace',
+        attempt: 0,
+        maxAttempts: cfg.maxAttempts,
+        waitMs,
+        status: undefined,
+        reason: `${cfg.provider.label} needs ${(gap / 1000).toFixed(0)}s between requests`,
+      });
+      await sleep(waitMs);
+    }
+  }
+
   const budget = budgets.get(cfg.provider.id);
   if (budget?.remainingTokens == null || budget.resetMs === null) return;
 
@@ -305,12 +338,39 @@ async function pace(cfg: ModelConfig): Promise<void> {
  * Retry-After is the difference between a loop that finishes and one that
  * spends its budget being told to go away.
  */
-function backoffMs(attempt: number, retryAfter: string | null): number {
+function backoffMs(attempt: number, retryAfter: string | null, rateLimited: boolean): number {
   if (retryAfter !== null) {
     const seconds = Number(retryAfter);
     if (Number.isFinite(seconds)) return Math.min(seconds * 1000, 60_000);
   }
+  // A 429 with no guidance still means "you are going too fast", and the unit
+  // of a per-minute quota is a minute. Google sends neither Retry-After nor
+  // rate-limit headers on its OpenAI-compatible endpoint, so half a second
+  // then a second then giving up -- the transient-error schedule -- never
+  // clears anything. Start where the quota window actually is.
+  if (rateLimited) return Math.min(2 ** attempt * 15_000, 60_000);
+
+  // A 5xx or a dropped socket is different: usually momentary, worth a quick
+  // retry, not worth a minute.
   return Math.min(2 ** attempt * 500, 8_000);
+}
+
+/**
+ * Spacing learned from being refused.
+ *
+ * Some providers publish their budget (see recordBudget) and some just say no.
+ * For the second kind the only signal is the 429 itself, so a rate limit with
+ * no metadata attached teaches a minimum gap between requests, and subsequent
+ * calls hold to it rather than rediscovering the limit every time. Sequential
+ * pacing beats a burst-and-retry cycle when the window is per-minute.
+ */
+const MIN_INTERVAL_AFTER_429_MS = 12_000;
+const lastRequestAt = new Map<string, number>();
+const minInterval = new Map<string, number>();
+
+function learnInterval(providerId: string): void {
+  const current = minInterval.get(providerId) ?? 0;
+  if (current === 0) minInterval.set(providerId, MIN_INTERVAL_AFTER_429_MS);
 }
 
 async function backoff(
@@ -320,7 +380,7 @@ async function backoff(
   status: number | undefined,
   reason: string,
 ): Promise<void> {
-  const waitMs = backoffMs(attempt, retryAfter);
+  const waitMs = backoffMs(attempt, retryAfter, status === 429);
   retryStats.retries += 1;
   retryStats.waitedMs += waitMs;
   retryListener?.({
@@ -360,6 +420,7 @@ export async function chat(req: ChatRequest, cfg: ModelConfig): Promise<ChatResu
   for (let attempt = 0; attempt < cfg.maxAttempts; attempt += 1) {
     // Before asking, not after being refused.
     await pace(cfg);
+    lastRequestAt.set(cfg.provider.id, Date.now());
 
     const started = Date.now();
     try {
@@ -381,7 +442,20 @@ export async function chat(req: ChatRequest, cfg: ModelConfig): Promise<ChatResu
         // reads as "try again in 1m48s" and then refuses again, forever. The
         // budget headers do not distinguish them either -- they describe the
         // minute bucket, which is full and irrelevant. Only the body says.
-        const daily = res.status === 429 && /\bper day\b|\bTPD\b|\bRPD\b/i.test(detail);
+        // A 429 carrying no guidance at all: remember to slow down, since
+        // nothing in the response will tell us next time either.
+        if (
+          res.status === 429 &&
+          res.headers.get('retry-after') === null &&
+          res.headers.get('x-ratelimit-remaining-tokens') === null
+        ) {
+          learnInterval(cfg.provider.id);
+        }
+
+        // Groq says "tokens per day (TPD)"; Google says
+        // "GenerateRequestsPerDayPerProjectPerModel-FreeTier" with no spaces,
+        // which the spaced pattern missed entirely.
+        const daily = res.status === 429 && /\bper.?day\b|PerDay|\bTPD\b|\bRPD\b/i.test(detail);
         const retriable = !daily && (res.status === 429 || res.status >= 500);
 
         lastError = new ModelError(
