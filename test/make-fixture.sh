@@ -6,12 +6,20 @@
 #   ./test/make-fixture.sh /tmp/strata-fixture
 #   node test/eval.ts
 #
-# Four scenarios, chosen so they do not all fail or pass together:
+# Seven scenarios, chosen so they do not all fail or pass together:
 #
 #   A  src/auth/session.js:3   a prettier run over a real fix
 #   B  src/http/retry.js:3     a plain-language rename over a real fix
 #   C  src/util/format.js:2    a bot's bulk reformat over a real fix
 #   D  src/api/client.js:2     a whitespace-only reindent over a real fix
+#   E  src/ui/Filter.jsx:4     a styling class over a real feature
+#   F  src/tax/bracket.js:2    a "chore" that really changed a comparison
+#   G  src/cache/ttl.js:1      a trailing-comment edit over a real fix
+#
+# F is the only case whose answer is "stop here". Everything else expects the
+# descent to peel, so without F the eval quietly rewards any classifier that
+# leans toward "cosmetic" -- and every prompt change gets scored on eagerness
+# to dig rather than on judgement.
 #
 # B is the one that matters. The rename introduces a line the heuristics have
 # never seen before, so `code-changed` fires and they stop there. Nothing in a
@@ -147,6 +155,66 @@ export const clientOptions = {
 EOF
 commit "chore: reindent to two spaces"
 
+# --- E: a presentational class over a real feature -------------------------
+# The fixture form of the a private repo cursor case. A styling sweep adds a class
+# to a line that a feature commit put there. The class changes real content --
+# it is not whitespace -- so novelLines() fires and the heuristics stop.
+mkdir -p src/ui
+cat > src/ui/Filter.jsx <<'EOF'
+export function StatusFilter({ value, onChange }) {
+  return (
+    <select
+      className="rounded border border-neutral-300 px-2 py-1 text-sm"
+      value={value}
+      onChange={onChange}
+    >
+      <option value="all">All</option>
+    </select>
+  );
+}
+EOF
+commit "Add a status filter to the holdings table"
+
+sed -i 's/className="rounded/className="cursor-pointer rounded/' src/ui/Filter.jsx
+# No "style:" prefix and no formatter vocabulary, for the same reason B avoids
+# the word "rename": a case the heuristics win on a keyword proves nothing.
+commit "Use the same cursor on all interactive controls"
+
+# --- F: a cosmetic-sounding subject that really did change behaviour --------
+# The only case whose correct answer is STOP, not peel. Without it the eval
+# rewards a classifier that just says "cosmetic" to everything, and every
+# prompt change gets scored on how eagerly it digs.
+mkdir -p src/tax
+cat > src/tax/bracket.js <<'EOF'
+export function bracketFor(income, thresholds) {
+  return thresholds.findIndex((t) => income > t);
+}
+EOF
+commit "Add bracket lookup"
+
+sed -i 's/income > t/income >= t/' src/tax/bracket.js
+commit "chore: tidy up bracket lookup"
+
+# --- G: a trailing-comment edit over a real fix -----------------------------
+# The comment is on the traced line itself. A comment above it would never
+# reach the classifier at all -- `git log -L` would not consider that commit
+# to have touched the range.
+mkdir -p src/cache
+cat > src/cache/ttl.js <<'EOF'
+export const ttlSeconds = 60;
+EOF
+commit "Add cache ttl"
+
+cat > src/cache/ttl.js <<'EOF'
+export const ttlSeconds = 300;
+EOF
+commit "fix: raise cache ttl to 5 minutes so dashboards stop thrashing"
+
+cat > src/cache/ttl.js <<'EOF'
+export const ttlSeconds = 300; // dashboards poll every 60s; 5x headroom
+EOF
+commit "docs: say why the ttl is what it is"
+
 echo "fixture at $DEST"
 echo
 echo "targets:"
@@ -154,3 +222,6 @@ grep -n 'refreshWindowMs' src/auth/session.js | sed 's/^/  src\/auth\/session.js
 grep -n 'const delay'     src/http/retry.js   | sed 's/^/  src\/http\/retry.js:/'
 grep -n 'padStart'        src/util/format.js  | sed 's/^/  src\/util\/format.js:/'
 grep -n 'timeoutMs'       src/api/client.js   | sed 's/^/  src\/api\/client.js:/'
+grep -n 'className'       src/ui/Filter.jsx   | sed 's/^/  src\/ui\/Filter.jsx:/'
+grep -n 'findIndex'       src/tax/bracket.js  | sed 's/^/  src\/tax\/bracket.js:/'
+grep -n 'ttlSeconds'      src/cache/ttl.js    | sed 's/^/  src\/cache\/ttl.js:/'

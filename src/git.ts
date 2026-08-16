@@ -7,6 +7,7 @@
  */
 
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { promisify } from 'node:util';
 import type { Commit, CommitShape, Hunk, Target } from './types.ts';
 
@@ -42,7 +43,16 @@ export async function git(args: string[], cwd: string): Promise<string> {
     });
     return stdout;
   } catch (err) {
-    const e = err as { stderr?: string; message?: string };
+    const e = err as { stderr?: string; message?: string; code?: string };
+
+    // Node raises ENOENT with the same "spawn git ENOENT" text whether the git
+    // binary is missing or `cwd` does not exist. The second is far more common
+    // -- a typo'd -C -- and reads like git is not installed. Tell them apart.
+    if (e.code === 'ENOENT') {
+      if (!existsSync(cwd)) throw new GitError(`no such directory: ${cwd}`, '');
+      throw new GitError('git is not installed, or not on PATH', '');
+    }
+
     const stderr = (e.stderr ?? '').trim();
     throw new GitError(stderr || e.message || `git ${args[0]} failed`, stderr);
   }

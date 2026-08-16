@@ -30,6 +30,27 @@
       "why": "Whitespace-only change over a real one, under a plain-language subject on the answer."
     },
     {
+      "id": "styling-class-over-feature",
+      "repo": "$FIXTURE",
+      "target": "src/ui/Filter.jsx:4",
+      "expect": { "subjectContains": "Add a status filter" },
+      "why": "The fixture form of private-repo-cursor-class, isolated from a 24-file real commit. A styling sweep adds cursor-pointer to a className the feature commit created. The class is real content, not whitespace, so novelLines() fires and the heuristics stop."
+    },
+    {
+      "id": "chore-that-changed-behaviour",
+      "repo": "$FIXTURE",
+      "target": "src/tax/bracket.js:2",
+      "expect": { "subjectContains": "tidy up bracket lookup" },
+      "why": "The only case whose answer is STOP. '> ' became '>=' under a chore subject. Without a case like this the eval rewards any classifier that leans cosmetic, because every other case is scored on how readily it peels."
+    },
+    {
+      "id": "comment-over-fix",
+      "repo": "$FIXTURE",
+      "target": "src/cache/ttl.js:1",
+      "expect": { "subjectContains": "raise cache ttl" },
+      "why": "A trailing comment added to the traced line itself. A comment on a neighbouring line would never reach the classifier -- git log -L would not count that commit as touching the range."
+    },
+    {
       "id": "private-repo-cursor-class",
       "repo": "$PRIVATE_REPO",
       "target": "src/app/Table.tsx:189",

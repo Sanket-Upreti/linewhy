@@ -10,6 +10,10 @@
  *   node test/eval.ts                          # heuristics only
  *   node test/eval.ts --classifier heuristic,model
  *   node test/eval.ts --classifier model --provider ollama --model qwen3:4b
+ *   node test/eval.ts --classifier model --runs 3
+ *
+ * Use --runs before believing any model score. Temperature 0 is not the same
+ * as deterministic, and with a handful of cases one flip is worth 20%.
  */
 
 import { readFile } from 'node:fs/promises';
@@ -129,6 +133,66 @@ const ICON: Record<Outcome['status'], string> = {
   error: '!',
 };
 
+function reportCase(kase: Case, outcome: Outcome): void {
+  process.stdout.write(`  ${ICON[outcome.status]} ${outcome.id.padEnd(30)}`);
+  if (outcome.status === 'skip') {
+    process.stdout.write(`skipped — ${outcome.detail}\n`);
+    return;
+  }
+  if (outcome.status === 'error') {
+    process.stdout.write(`error — ${outcome.detail}\n`);
+    return;
+  }
+  process.stdout.write(`${outcome.got}\n`);
+  if (outcome.status === 'fail') {
+    const want = kase.expect.subjectContains ?? kase.expect.sha ?? '?';
+    process.stdout.write(`${' '.repeat(35)}expected: ${want}\n`);
+  }
+}
+
+/**
+ * Collapse repeated runs of the same case into one line.
+ *
+ * A model at temperature 0 is not actually deterministic, so a case that
+ * passes once tells you very little. Anything that does not land the same way
+ * every time is marked flaky and must not be read as a score.
+ */
+function reportAcrossRuns(cases: Case[], runs: Outcome[][]): number {
+  let flaky = 0;
+
+  for (let i = 0; i < cases.length; i += 1) {
+    const kase = cases[i] as Case;
+    const per = runs.map((r) => r[i] as Outcome);
+    const passes = per.filter((o) => o.status === 'pass').length;
+    const scored = per.filter((o) => o.status === 'pass' || o.status === 'fail').length;
+    const first = per[0] as Outcome;
+
+    if (scored === 0) {
+      process.stdout.write(`  ${ICON[first.status]} ${kase.id.padEnd(30)}${' '.repeat(6)}${first.status === 'skip' ? `skipped — ${first.detail}` : `error — ${first.detail}`}\n`);
+      continue;
+    }
+
+    const stable = passes === 0 || passes === scored;
+    if (!stable) flaky += 1;
+    const icon = passes === scored ? ICON.pass : passes === 0 ? ICON.fail : '~';
+
+    process.stdout.write(`  ${icon} ${kase.id.padEnd(30)}${`${passes}/${scored}`.padEnd(6)}`);
+    if (stable) {
+      process.stdout.write(`${first.got}\n`);
+    } else {
+      const seen = [...new Set(per.map((o) => o.got))];
+      process.stdout.write(`FLAKY — landed on ${seen.length} different commits\n`);
+      for (const got of seen) process.stdout.write(`${' '.repeat(41)}${got}\n`);
+    }
+    if (passes < scored) {
+      const want = kase.expect.subjectContains ?? kase.expect.sha ?? '?';
+      process.stdout.write(`${' '.repeat(41)}expected: ${want}\n`);
+    }
+  }
+
+  return flaky;
+}
+
 async function main(): Promise<number> {
   const argv = process.argv.slice(2);
   const read = (flag: string): string | undefined => {
@@ -137,6 +201,7 @@ async function main(): Promise<number> {
   };
 
   const fixture = read('--fixture') ?? process.env['STRATA_FIXTURE'] ?? '/tmp/strata-fixture';
+  const runs = Math.max(1, Number(read('--runs') ?? 1));
   const names = (read('--classifier') ?? 'heuristic').split(',').map((s) => s.trim());
   const provider = read('--provider');
   const model = read('--model');
@@ -164,42 +229,43 @@ async function main(): Promise<number> {
       continue;
     }
 
-    process.stdout.write(`\n${name}\n${'─'.repeat(72)}\n`);
+    process.stdout.write(`\n${name}${runs > 1 ? `  ·  ${runs} runs` : ''}\n${'─'.repeat(72)}\n`);
 
-    const outcomes: Outcome[] = [];
-    for (const kase of cases) {
-      const outcome = await runCase(kase, classify, fixture);
-      outcomes.push(outcome);
-
-      process.stdout.write(`  ${ICON[outcome.status]} ${outcome.id.padEnd(26)}`);
-      if (outcome.status === 'skip') {
-        process.stdout.write(`skipped — ${outcome.detail}\n`);
-        continue;
+    const allRuns: Outcome[][] = [];
+    for (let run = 1; run <= runs; run += 1) {
+      const outcomes: Outcome[] = [];
+      for (const kase of cases) {
+        const outcome = await runCase(kase, classify, fixture);
+        outcomes.push(outcome);
+        if (runs === 1) reportCase(kase, outcome);
       }
-      if (outcome.status === 'error') {
-        process.stdout.write(`error — ${outcome.detail}\n`);
-        continue;
-      }
-      process.stdout.write(`${outcome.got}\n`);
-      if (outcome.status === 'fail') {
-        const want = kase.expect.subjectContains ?? kase.expect.sha ?? '?';
-        process.stdout.write(`${' '.repeat(31)}expected: ${want}\n`);
-      }
+      allRuns.push(outcomes);
     }
 
-    const scored = outcomes.filter((o) => o.status === 'pass' || o.status === 'fail');
-    const passed = scored.filter((o) => o.status === 'pass').length;
-    const skipped = outcomes.filter((o) => o.status === 'skip').length;
-    const errored = outcomes.filter((o) => o.status === 'error').length;
-    const totalMs = outcomes.reduce((sum, o) => sum + o.ms, 0);
+    const flaky = runs > 1 ? reportAcrossRuns(cases, allRuns) : 0;
 
-    const bits = [`${passed}/${scored.length} correct`];
+    const scores = allRuns.map((outcomes) => ({
+      passed: outcomes.filter((o) => o.status === 'pass').length,
+      scored: outcomes.filter((o) => o.status === 'pass' || o.status === 'fail').length,
+    }));
+    const first = scores[0] as { passed: number; scored: number };
+    const lo = Math.min(...scores.map((s) => s.passed));
+    const hi = Math.max(...scores.map((s) => s.passed));
+    const last = allRuns.at(-1) as Outcome[];
+    const skipped = last.filter((o) => o.status === 'skip').length;
+    const errored = last.filter((o) => o.status === 'error').length;
+    const totalMs = allRuns.flat().reduce((sum, o) => sum + o.ms, 0);
+
+    const range = lo === hi ? `${lo}` : `${lo}–${hi}`;
+    const bits = [`${range}/${first.scored} correct`];
+    if (runs > 1) bits.push(flaky === 0 ? `${runs} runs, stable` : `${flaky} flaky`);
     if (skipped > 0) bits.push(`${skipped} skipped`);
     if (errored > 0) bits.push(`${errored} errored`);
     bits.push(`${totalMs}ms`);
     process.stdout.write(`${'─'.repeat(72)}\n  ${bits.join(' · ')}\n`);
 
-    failures += scored.length - passed + errored;
+    // A flaky case is not a pass, however often it happened to land right.
+    failures += first.scored - lo + errored;
   }
 
   process.stdout.write('\n');

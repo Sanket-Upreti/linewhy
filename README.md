@@ -126,7 +126,7 @@ For that target the fixture builds five commits (oldest first):
 
 `git blame` on line 3 returns commit 5. `strata` should return commit 2.
 
-It builds four scenarios in all, each with a written-down correct answer in
+It builds seven scenarios in all, each with a written-down correct answer in
 `test/cases.json`:
 
 | Target | The noise on top | Heuristics |
@@ -135,6 +135,18 @@ It builds four scenarios in all, each with a written-down correct answer in
 | `src/http/retry.js:3` | a variable rename, described in plain language | ❌ |
 | `src/util/format.js:2` | a bot's repo-wide reformat | ✅ |
 | `src/api/client.js:2` | a whitespace-only reindent | ✅ |
+| `src/ui/Filter.jsx:4` | a styling class added to a feature's markup | ❌ |
+| `src/tax/bracket.js:2` | *nothing* — a "chore" that changed `>` to `>=` | ❌ |
+| `src/cache/ttl.js:1` | a trailing comment on the traced line | ✅ |
+
+The `bracket.js` case is the only one whose correct answer is **stop, don't
+peel**. It is there to keep the eval honest: with every other case scored on
+how readily the descent digs, a classifier that just answered "cosmetic" to
+everything would look like it was improving.
+
+Two of these deliberately avoid the vocabulary the heuristics match on. The
+rename case never says "rename" and the styling case never says "style:",
+because a case won on a keyword measures the regex, not the judgement.
 
 See [The eval harness](#the-eval-harness) for running all of them at once.
 
@@ -471,24 +483,44 @@ the model is rate-limited, so racing them would spend quota to save nothing.
 node test/eval.ts                                   # heuristics only
 node test/eval.ts --classifier heuristic,model      # compare
 node test/eval.ts --classifier model --provider ollama --model qwen3:4b
+node test/eval.ts --classifier model --runs 3       # repeat, and flag flakes
 ```
 
 ```
-heuristic
+heuristic  ·  2 runs
 ────────────────────────────────────────────────────────────────────────
-  ✓ prettier-over-fix         f908253 fix: widen refresh window to 90s …
-  ✗ rename-over-fix           bc3e957 Give the base delay a clearer name
-                               expected: back off exponentially
-  ✓ bot-sweep-over-fix        d5ccc08 fix: pad single-digit minutes …
-  ✓ reindent-over-fix         3e6b40a Bump the request timeout to 15s …
-  ✗ private-repo-cursor-class   a1b2c3d Apply review fixes: consistent …
-                               expected: Add list filter
+  ✓ prettier-over-fix             2/2   43a6fb8 fix: widen refresh window …
+  ✗ rename-over-fix               0/2   9b7d5bf Give the base delay a clearer name
+                                         expected: back off exponentially
+  ✓ bot-sweep-over-fix            2/2   492feac fix: pad single-digit minutes …
+  ✓ reindent-over-fix             2/2   e063e84 Bump the request timeout to 15s …
+  ✗ styling-class-over-feature    0/2   96d8e0e Use the same cursor on all …
+                                         expected: Add a status filter
+  ✗ chore-that-changed-behaviour  0/2   24c58c7 Add bracket lookup
+                                         expected: tidy up bracket lookup
+  ✓ comment-over-fix              2/2   95897cb fix: raise cache ttl to 5 minutes …
+  ✗ private-repo-cursor-class       0/2   a1b2c3d Apply review fixes: consistent …
+                                         expected: Add list filter
 ────────────────────────────────────────────────────────────────────────
-  3/5 correct · 112ms
+  4/8 correct · 2 runs, stable · 606ms
 ```
 
-**The heuristic baseline is 3/5.** Beating it is the bar for any prompt change.
+**The heuristic baseline is 4/8.** Beating it is the bar for any prompt change.
 Without a number here, prompt work is indistinguishable from superstition.
+
+### Always use `--runs` before believing a model score
+
+Temperature 0 is not the same as determinism. With a handful of cases one flip
+is worth 12 points, and a single run cannot tell a better prompt from a luckier
+sample. `--runs N` repeats the whole set, prints `passes/runs` per case, and
+marks anything that did not land the same way every time as `FLAKY`:
+
+```
+  ~ rename-over-fix               1/3   FLAKY — landed on 2 different commits
+```
+
+A flaky case is scored as a failure however often it happened to come out
+right. The summary reports a range (`3–4/8`) whenever runs disagree.
 
 Cases live in `test/cases.json`. `$FIXTURE` and `$HOME` are expanded, and a case
 whose repo is missing is **skipped rather than failed**, so the fixture cases
