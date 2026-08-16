@@ -332,6 +332,46 @@ was backing off *after* its final attempt, sleeping up to a full minute on a
 `Retry-After` it would never act on before giving up anyway. Instrumentation
 found it in one run.
 
+### Two limits that need opposite responses
+
+Reacting to a 429 after the fact is the wrong shape when the provider tells you
+the budget in advance. Per-minute limits are published on every response:
+
+```
+x-ratelimit-remaining-tokens:  11963
+x-ratelimit-reset-tokens:      185ms
+```
+
+`pace()` reads them and waits *before* a call that would not fit, predicting
+cost from the previous call's `usage.total_tokens` — every classification
+carries the same system prompt and a diff of similar size, so the last cost is
+a good estimate of the next. A two-second pause replaces a sixty-second
+penalty.
+
+`parseResetDuration()` handles the compound format providers use — `2h8m9.599s`,
+`185ms`, `7.66s`, or a bare number meaning seconds. The `ms` alternative has to
+be tried before `m` or `185ms` parses as 185 minutes, which is the kind of bug
+that only shows up as a mysterious three-hour pause.
+
+Per-day limits are the opposite case and nearly caught me out. Groq caps the
+free tier at 100,000 tokens per day, reports exhaustion as an ordinary 429 with
+`Please try again in 1m48s`, and **publishes nothing about it in the
+headers** — `x-ratelimit-remaining-tokens` describes the minute bucket, which
+at that moment is full and completely irrelevant. Waiting out the suggested
+interval just earns the same refusal. Only the response body distinguishes
+them, so `chat()` matches on it and marks a daily limit non-retriable.
+
+The cost of getting this wrong was concrete: four minutes of sleeping per
+commit versus 255ms to fall back to heuristics.
+
+It is also a good example of a diagnosis that was right, "corrected" to
+something wrong, and then corrected back. The first read of a persistent
+`Retry-After: 60` was "the quota is spent" — correct. Checking the headers
+showed a healthy per-minute budget and produced a confident retraction. The
+429's own body, which nobody had read, said `tokens per day (TPD): Limit
+100000, Used 99321`. **The headers were answering a different question than
+the one being asked**, and agreeing with them felt like evidence.
+
 ---
 
 ## Shadow mode

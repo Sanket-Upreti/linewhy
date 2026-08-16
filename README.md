@@ -476,9 +476,51 @@ The eval footer reports the same as `6 retries, 12.0s throttled`, reset per
 classifier so comparing heuristics against a model does not blame one for the
 other's throttling.
 
-A `Retry-After: 60` on every request means the quota is exhausted rather than
-merely paced — at that point `STRATA_MAX_ATTEMPTS=1` fails fast instead of
-sleeping two minutes per commit to be refused anyway.
+### Pacing, and the two limits that are not the same
+
+Providers meter on more than one axis, and they need opposite responses.
+
+**Per-minute** limits refill continuously. Groq's free tier allows 12,000
+tokens per minute and one classification costs somewhere over a thousand, so a
+descent firing as fast as it walks empties the bucket in seconds and then pays
+a full minute for it. Every response says how much is left and when it refills:
+
+```
+x-ratelimit-limit-tokens:      12000
+x-ratelimit-remaining-tokens:  11963
+x-ratelimit-reset-tokens:      185ms
+```
+
+`chat()` reads those and pauses *before* a call that would not fit, using the
+last call's actual `usage.total_tokens` to predict the next one. A two-second
+pause replaces a sixty-second penalty. The headers are an OpenAI convention, so
+this works on any provider that sends them and does nothing on those that do
+not.
+
+```
+strata: Groq token budget low (412 left, next call ~840) — pausing 2.3s for refill
+… 8 calls · 4210ms · 3 paced (6.9s)
+```
+
+**Per-day** limits do not refill, and no header reports them. Groq caps the
+free tier at 100,000 tokens per day and reports exhaustion as an ordinary 429
+with a short `Retry-After`, so it looks exactly like the recoverable kind:
+
+```
+Rate limit reached … on tokens per day (TPD): Limit 100000, Used 99321
+Please try again in 1m48s
+```
+
+Waiting that out does not help — the next request is refused the same way. Only
+the response body distinguishes the two, so `chat()` reads it, treats a daily
+limit as **non-retriable**, and says so:
+
+```
+Groq daily quota exhausted — not retrying.
+```
+
+The CLI then falls back to heuristics and finishes in milliseconds rather than
+sleeping through several attempts first. Daily quotas reset at 00:00 UTC.
 
 ## Shadow mode
 

@@ -274,6 +274,9 @@ async function main(): Promise<number> {
     if (retryStats.retries > 0) {
       bits.push(`${retryStats.retries} retries, ${(retryStats.waitedMs / 1000).toFixed(1)}s throttled`);
     }
+    if (retryStats.paces > 0) {
+      bits.push(`${retryStats.paces} paced, ${(retryStats.pacedMs / 1000).toFixed(1)}s`);
+    }
     process.stdout.write(`${'─'.repeat(72)}\n  ${bits.join(' · ')}\n`);
 
     // A flaky case is not a pass, however often it happened to land right.

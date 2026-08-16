@@ -138,6 +138,9 @@ export function renderDescent(d: Descent, meta?: RenderMeta): string {
       const waited = (retryStats.waitedMs / 1000).toFixed(1);
       parts.push(`${retryStats.retries} retr${retryStats.retries === 1 ? 'y' : 'ies'} (${waited}s waiting)`);
     }
+    if (retryStats.paces > 0) {
+      parts.push(`${retryStats.paces} paced (${(retryStats.pacedMs / 1000).toFixed(1)}s)`);
+    }
     out.push(`  ${dim(parts.join(' · '))}`);
   }
 

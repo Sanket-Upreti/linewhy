@@ -158,7 +158,13 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export type RetryInfo = {
   provider: string;
-  /** 1-based index of the attempt that just failed. */
+  /**
+   * `retry` is reactive: a request already failed and we are backing off.
+   * `pace` is proactive: nothing has failed, we are waiting for budget so that
+   * nothing has to.
+   */
+  kind: 'retry' | 'pace';
+  /** 1-based index of the attempt that just failed. Meaningless for a pace. */
   attempt: number;
   maxAttempts: number;
   waitMs: number;
@@ -179,21 +185,119 @@ export function onRetry(fn: ((info: RetryInfo) => void) | null): void {
 }
 
 /** Totals for the process, so a footer can say how much of a run was waiting. */
-export const retryStats = { retries: 0, waitedMs: 0 };
+export const retryStats = { retries: 0, waitedMs: 0, paces: 0, pacedMs: 0 };
 
 export function resetRetryStats(): void {
   retryStats.retries = 0;
   retryStats.waitedMs = 0;
+  retryStats.paces = 0;
+  retryStats.pacedMs = 0;
+  budgets.clear();
 }
 
-/** Writes one line per backoff to stderr, leaving stdout clean for --json. */
+/** Writes one line per wait to stderr, leaving stdout clean for --json. */
 export function reportRetriesToStderr(): void {
   onRetry((info) => {
     const secs = (info.waitMs / 1000).toFixed(1);
     process.stderr.write(
-      `strata: ${info.reason} — waiting ${secs}s, then attempt ${info.attempt + 1}/${info.maxAttempts}\n`,
+      info.kind === 'pace'
+        ? `strata: ${info.reason} — pausing ${secs}s for refill\n`
+        : `strata: ${info.reason} — waiting ${secs}s, then attempt ${info.attempt + 1}/${info.maxAttempts}\n`,
     );
   });
+}
+
+/**
+ * Proactive pacing from the provider's own accounting.
+ *
+ * Groq's free tier is 12k tokens per minute, and one classification costs
+ * somewhere over a thousand, so a descent that fires as fast as it walks burns
+ * the budget in seconds and then pays a full minute for it. Every response
+ * already says how much is left and when it refills; reading that and pausing
+ * a second or two *before* running out is strictly cheaper than being refused
+ * and backing off afterwards.
+ *
+ * The headers are an OpenAI convention, so this works for every provider that
+ * sends them and does nothing at all for the ones that do not.
+ */
+type Budget = {
+  remainingTokens: number | null;
+  /** Milliseconds after `observedAt` at which the token bucket refills. */
+  resetMs: number | null;
+  observedAt: number;
+  /** What the last call actually cost, used to predict the next one. */
+  lastCostTokens: number | null;
+};
+
+const budgets = new Map<string, Budget>();
+
+/** Assumed cost of a call before one has been observed. */
+const DEFAULT_COST_TOKENS = 1500;
+
+/**
+ * Providers report reset windows as a compound duration: "2h8m9.599s",
+ * "185ms", "7.66s". A bare number means seconds.
+ */
+export function parseResetDuration(text: string | null): number | null {
+  if (text === null) return null;
+  const t = text.trim();
+  if (t === '') return null;
+  if (/^\d+(\.\d+)?$/.test(t)) return Number(t) * 1000;
+
+  let ms = 0;
+  let matched = false;
+  // `ms` has to be tried before `m`, or "185ms" reads as 185 minutes.
+  for (const m of t.matchAll(/(\d+(?:\.\d+)?)(ms|h|m|s)/g)) {
+    matched = true;
+    const n = Number(m[1]);
+    if (m[2] === 'ms') ms += n;
+    else if (m[2] === 's') ms += n * 1000;
+    else if (m[2] === 'm') ms += n * 60_000;
+    else ms += n * 3_600_000;
+  }
+  return matched ? ms : null;
+}
+
+function recordBudget(providerId: string, headers: Headers, costTokens: number | null): void {
+  const remainingRaw = headers.get('x-ratelimit-remaining-tokens');
+  const remaining = remainingRaw === null ? Number.NaN : Number(remainingRaw);
+  const resetMs = parseResetDuration(headers.get('x-ratelimit-reset-tokens'));
+  if (!Number.isFinite(remaining) && resetMs === null) return;
+
+  const previous = budgets.get(providerId);
+  budgets.set(providerId, {
+    remainingTokens: Number.isFinite(remaining) ? remaining : null,
+    resetMs,
+    observedAt: Date.now(),
+    lastCostTokens: costTokens ?? previous?.lastCostTokens ?? null,
+  });
+}
+
+/** Waits for the token bucket to refill if the next call would not fit in it. */
+async function pace(cfg: ModelConfig): Promise<void> {
+  const budget = budgets.get(cfg.provider.id);
+  if (budget?.remainingTokens == null || budget.resetMs === null) return;
+
+  const cost = budget.lastCostTokens ?? DEFAULT_COST_TOKENS;
+  if (budget.remainingTokens >= cost) return;
+
+  const waitMs = budget.observedAt + budget.resetMs - Date.now();
+  if (waitMs <= 0) return;
+
+  retryStats.paces += 1;
+  retryStats.pacedMs += waitMs;
+  retryListener?.({
+    provider: cfg.provider.label,
+    kind: 'pace',
+    attempt: 0,
+    maxAttempts: cfg.maxAttempts,
+    waitMs,
+    status: undefined,
+    reason: `${cfg.provider.label} token budget low (${budget.remainingTokens} left, next call ~${cost})`,
+  });
+  await sleep(waitMs);
+  // Spent: the next response will replace this with a fresh reading.
+  budgets.delete(cfg.provider.id);
 }
 
 /**
@@ -221,6 +325,7 @@ async function backoff(
   retryStats.waitedMs += waitMs;
   retryListener?.({
     provider: cfg.provider.label,
+    kind: 'retry',
     attempt: attempt + 1,
     maxAttempts: cfg.maxAttempts,
     waitMs,
@@ -253,6 +358,9 @@ export async function chat(req: ChatRequest, cfg: ModelConfig): Promise<ChatResu
   let lastError: ModelError | null = null;
 
   for (let attempt = 0; attempt < cfg.maxAttempts; attempt += 1) {
+    // Before asking, not after being refused.
+    await pace(cfg);
+
     const started = Date.now();
     try {
       const res = await fetch(url, {
@@ -263,12 +371,25 @@ export async function chat(req: ChatRequest, cfg: ModelConfig): Promise<ChatResu
       });
 
       if (!res.ok) {
+        // A 429 still carries the budget headers, and they are the most
+        // accurate reading available -- that is the moment we know it is empty.
+        recordBudget(cfg.provider.id, res.headers, null);
         const detail = (await res.text()).slice(0, 400);
-        const retriable = res.status === 429 || res.status >= 500;
-        lastError = new ModelError(`${cfg.provider.label} returned ${res.status}: ${detail}`, {
-          status: res.status,
-          retriable,
-        });
+
+        // A per-minute limit is worth waiting out; a per-day one is not. Groq
+        // reports both as 429 with a short Retry-After, so a daily exhaustion
+        // reads as "try again in 1m48s" and then refuses again, forever. The
+        // budget headers do not distinguish them either -- they describe the
+        // minute bucket, which is full and irrelevant. Only the body says.
+        const daily = res.status === 429 && /\bper day\b|\bTPD\b|\bRPD\b/i.test(detail);
+        const retriable = !daily && (res.status === 429 || res.status >= 500);
+
+        lastError = new ModelError(
+          daily
+            ? `${cfg.provider.label} daily quota exhausted — not retrying. ${detail}`
+            : `${cfg.provider.label} returned ${res.status}: ${detail}`,
+          { status: res.status, retriable },
+        );
         if (!retriable) throw lastError;
         // No point sleeping off a Retry-After we will never act on -- with a
         // 429 that header can be a full minute.
@@ -286,8 +407,14 @@ export async function chat(req: ChatRequest, cfg: ModelConfig): Promise<ChatResu
 
       const json = (await res.json()) as {
         choices?: { message?: { content?: string } }[];
-        usage?: { prompt_tokens?: number; completion_tokens?: number };
+        usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
       };
+
+      // What this call actually cost is the best predictor of the next one:
+      // every classification carries the same system prompt and a diff of
+      // broadly similar size.
+      recordBudget(cfg.provider.id, res.headers, json.usage?.total_tokens ?? null);
+
       const text = json.choices?.[0]?.message?.content;
       if (typeof text !== 'string' || text.trim() === '') {
         throw new ModelError(`${cfg.provider.label} returned an empty completion`);
