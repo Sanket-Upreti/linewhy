@@ -90,6 +90,21 @@ export async function readLines(target: Target, root: string): Promise<string[]>
 }
 
 /**
+ * The whole file at HEAD. `strata what` needs surrounding context, not a slice.
+ *
+ * HEAD rather than the working tree, for the same reason line numbers are
+ * validated against HEAD: every other answer this tool gives is about
+ * committed history, and silently mixing in uncommitted edits would make the
+ * line numbers in one part of the output disagree with another.
+ */
+export async function readFileAtHead(file: string, root: string): Promise<string[]> {
+  const out = await git(['show', `HEAD:${file}`], root);
+  const lines = out.split('\n');
+  if (lines.at(-1) === '') lines.pop();
+  return lines;
+}
+
+/**
  * The commits that touched a line range, newest first.
  *
  * `git log -L` does the hard part for us: it remaps the range as lines shift

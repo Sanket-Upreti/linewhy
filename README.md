@@ -1,6 +1,6 @@
 # strata
 
-**Why is this line here?**
+**Why is this line here — and what does it do?**
 
 `git blame` names the last commit that touched a line. That is almost never the
 commit that *decided* it — the surface is usually a formatter run, a rename, or
@@ -30,6 +30,9 @@ $ node src/cli.ts why src/auth/session.js:3
 It runs with **no API key and no network** on heuristics alone, and with a model
 when one is configured. Both answer the same question behind the same interface.
 
+There is a second command, `strata what`, for the other half of the problem —
+not which commit decided a line, but what the surrounding code actually does.
+
 This file is how to use it. **[WORKING.md](WORKING.md)** is how it works inside
 — the git subtleties, the classifier contract, the model loop, and the things
 that turned out to be wrong along the way.
@@ -38,6 +41,7 @@ that turned out to be wrong along the way.
 
 ## Contents
 
+- [Two commands](#two-commands)
 - [Requirements](#requirements)
 - [Setup](#setup)
 - [Quick start](#quick-start)
@@ -56,6 +60,84 @@ that turned out to be wrong along the way.
 - [Roadmap](#roadmap)
 
 ---
+
+## Two commands
+
+They answer different questions about the same line, and it is worth being
+clear which one you want.
+
+```sh
+strata why  src/lib/invoice.ts:83   # which decision put this line here
+strata what src/lib/invoice.ts:83   # what this code receives, does, returns
+```
+
+`why` is archaeology. It walks git history and needs no key.
+
+`what` is comprehension. It sends the **enclosing function** to a model and
+gets back inputs, steps, outputs, and anything a reader would otherwise
+discover the hard way:
+
+```
+  src/lib/invoice.ts:83
+
+  function buildLine(c: LineInput, discount: number): InvoiceLine
+  lines 82–100
+
+  Builds an invoice line with its totals and description text
+
+  RECEIVES
+    · c -- LineInput containing sku, name, price, quantity, tax
+    · discount -- number representing discount as a fraction
+
+  DOES
+    · Computes totals from the price, quantity and tax
+    · Assembles an InvoiceLine with net, tax and gross totals
+
+  RETURNS
+    InvoiceLine with sku, unitPrice, discountPct, totals, net, …
+
+  WORTH KNOWING
+    · Multiplies the discount fraction by 100 for discountPct and the description
+```
+
+`what` **needs a provider and has no fallback**. `why` degrades to heuristics
+because regexes can still take a defensible position on cosmetic-versus-
+semantic; there is no regex that reads code, so `what` fails with an
+explanation rather than inventing one.
+
+### Why this is not just a better `reason` line
+
+The `why` verdict carries a one-sentence justification, and people reasonably
+ask it to explain the code. It cannot, and the reason is structural rather than
+a matter of wording: the classifier is shown a diff hunk and asked a binary
+question. For `invoice.ts:83` its entire input is
+
+```
++  const totals = computeTotals(c.price, c.quantity, c.tax);
+```
+
+It has never seen the function, so *"added new computation logic for line
+totals"* is close to the most it can honestly say. Sending it different context
+is the only fix, and different context deserved a different command.
+
+### Finding the enclosing block
+
+`src/scope.ts` locates the block by indentation rather than by parsing — a real
+parser would mean a grammar per language to keep current, and being
+approximately right is fine when the output is prose for a human. It walks up
+to the outermost enclosing declaration, so a line inside an `if` inside a
+function reports the function.
+
+When there is no enclosing function — a top-level constant, a config object —
+it falls back to a window of surrounding lines and **says so**, rather than
+pretending it found something:
+
+```
+  no enclosing function found — read lines 1–26
+```
+
+Blocks longer than 200 lines are windowed around the line you asked about, not
+truncated from the top; the signature is reported separately either way.
 
 ## Requirements
 
@@ -654,6 +736,8 @@ strata/
 ├── WORKING.md              how the internals work, and why they are shaped that way
 ├── src/
 │   ├── cli.ts              arguments, target validation, classifier choice, exit codes
+│   ├── scope.ts            finds the block a line belongs to, by indentation
+│   ├── explain.ts          the `what` prompt, its parser and repair attempt
 │   ├── git.ts              every `git` invocation and all output parsing
 │   ├── classify.ts         heuristic signals and scoring
 │   ├── classify-model.ts   the prompt, the parser, the repair attempt
@@ -666,6 +750,7 @@ strata/
     ├── make-fixture.sh     builds a repo with known strata
     ├── cases.json          ground truth
     ├── parse.test.ts       parsers of git, provider and model output
+    ├── scope.test.ts       block detection and explanation parsing
     ├── classify.test.ts    novelLines, signals, noisy-OR scoring
     └── eval.ts             scores classifiers against it
 ```

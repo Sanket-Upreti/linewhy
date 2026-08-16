@@ -10,9 +10,11 @@ import { heuristicClassifier } from './classify.ts';
 import { makeModelClassifier } from './classify-model.ts';
 import { DEFAULT_LOG_PATH, makeShadowClassifier } from './classify-shadow.ts';
 import { DEFAULT_MAX_DEPTH, descend } from './descend.ts';
-import { GitError, fileLineCount, repoRoot, resolveTracked } from './git.ts';
+import { explain, MAX_SCOPE_LINES } from './explain.ts';
+import { GitError, fileLineCount, readFileAtHead, repoRoot, resolveTracked } from './git.ts';
 import { ModelError, PROVIDERS, reportRetriesToStderr, resolveModelConfig } from './model.ts';
-import { renderDescent } from './render.ts';
+import { renderDescent, renderExplanation } from './render.ts';
+import { findScope } from './scope.ts';
 import type { Classifier, Target } from './types.ts';
 
 const VERSION = '0.2.0';
@@ -20,11 +22,12 @@ const VERSION = '0.2.0';
 const CLASSIFIERS = ['auto', 'heuristic', 'model', 'shadow'] as const;
 type ClassifierName = (typeof CLASSIFIERS)[number];
 
-const USAGE = `strata ${VERSION} — why is this line here?
+const USAGE = `strata ${VERSION} — why is this line here, and what does it do?
 
 usage
-  strata why <file>:<line>
-  strata why <file>:<start>-<end>
+  strata why  <file>:<line>        which decision put this line here
+  strata why  <file>:<start>-<end>
+  strata what <file>:<line>        what the surrounding code receives and returns
 
 options
   -C, --repo <path>       repository to inspect (default: current directory)
@@ -45,14 +48,22 @@ classifiers
   shadow     model decides, heuristics run alongside, disagreements recorded
   auto       shadow when a provider is configured, heuristic otherwise
 
-A key is read from the environment or a .env file in the working directory.
-Set GROQ_API_KEY, CEREBRAS_API_KEY, GEMINI_API_KEY or OPENROUTER_API_KEY, or
-run --provider ollama for a local model.
+commands
+  why   git archaeology: peels cosmetic commits to find the deciding one.
+        Works with no key at all, on heuristics.
+  what  code comprehension: sends the enclosing function to a model and
+        reports what it receives, does and returns. Needs a provider --
+        there is no heuristic that can read code.
+
+A key is read from the environment or the .env file beside strata itself, so
+it works from any repository. Set GROQ_API_KEY, CEREBRAS_API_KEY,
+GEMINI_API_KEY or OPENROUTER_API_KEY, or run --provider ollama locally.
 
 examples
-  strata why src/lib/auth.ts:142
-  strata why src/app/page.tsx:40-52 --depth 25 --classifier heuristic
-  strata why src/lib/auth.ts:142 --provider ollama --model qwen2.5-coder:3b
+  strata why  src/lib/auth.ts:142
+  strata why  src/app/page.tsx:40-52 --depth 25 --classifier heuristic
+  strata what src/lib/invoice.ts:83
+  strata what src/lib/auth.ts:142 --provider ollama --model qwen2.5-coder:3b
 `;
 
 type Args = {
@@ -202,6 +213,42 @@ function chooseClassifier(args: Args, repo: string): ChosenClassifier {
   };
 }
 
+/**
+ * `what` needs a model and has nothing to fall back to.
+ *
+ * `why` degrades to heuristics because regexes can still take a defensible
+ * position on cosmetic-versus-semantic. There is no regex that describes what
+ * a function receives and returns, so this fails with an explanation rather
+ * than inventing one.
+ */
+async function runWhat(args: Args, root: string, file: string, line: number): Promise<number> {
+  const cfg = resolveModelConfig(args.provider);
+  if (cfg === null) {
+    throw new UsageError(
+      "'what' needs a model — there is no heuristic that can read code. Set a key " +
+        'in .env, or pass --provider ollama to run one locally.',
+    );
+  }
+  reportRetriesToStderr();
+
+  const lines = await readFileAtHead(file, root);
+  const scope = findScope(lines, line, MAX_SCOPE_LINES);
+  const { explanation, ms, attempts } = await explain(scope, file, line, cfg);
+
+  if (args.json) {
+    process.stdout.write(`${JSON.stringify({ file, line, scope, explanation }, null, 2)}\n`);
+  } else {
+    process.stdout.write(
+      renderExplanation(file, line, scope, explanation, {
+        model: `${cfg.provider.label} · ${cfg.model}`,
+        ms,
+        attempts,
+      }),
+    );
+  }
+  return 0;
+}
+
 async function main(): Promise<number> {
   const args = parseArgs(process.argv.slice(2));
 
@@ -213,11 +260,11 @@ async function main(): Promise<number> {
     process.stdout.write(`${VERSION}\n`);
     return 0;
   }
-  if (args.command !== 'why') {
-    throw new UsageError(`unknown command '${args.command}' — v0.2 only knows 'why'`);
+  if (args.command !== 'why' && args.command !== 'what') {
+    throw new UsageError(`unknown command '${args.command}' — try 'why' or 'what'`);
   }
   if (args.spec === undefined) {
-    throw new UsageError("'why' needs a <file>:<line> target");
+    throw new UsageError(`'${args.command}' needs a <file>:<line> target`);
   }
 
   const { path, start, end } = parseSpec(args.spec);
@@ -228,6 +275,8 @@ async function main(): Promise<number> {
   if (start > lineCount) {
     throw new UsageError(`${file} has ${lineCount} lines at HEAD, asked for ${start}`);
   }
+
+  if (args.command === 'what') return runWhat(args, root, file, start);
 
   const chosen = chooseClassifier(args, root);
   const target: Target = { file, start, end: Math.min(end, lineCount) };

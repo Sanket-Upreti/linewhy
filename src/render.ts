@@ -3,6 +3,8 @@
  */
 
 import { retryStats } from './model.ts';
+import type { Explanation } from './explain.ts';
+import type { Scope } from './scope.ts';
 import type { Descent, Layer, Signal } from './types.ts';
 
 const useColor =
@@ -144,6 +146,65 @@ export function renderDescent(d: Descent, meta?: RenderMeta): string {
     out.push(`  ${dim(parts.join(' · '))}`);
   }
 
+  out.push('');
+
+  return out.join('\n');
+}
+
+/**
+ * `strata what` output.
+ *
+ * Sections rather than a paragraph, because the question being answered has
+ * parts -- receives, does, returns -- and a wall of prose is what the reader
+ * was already looking at in the source.
+ */
+export function renderExplanation(
+  file: string,
+  target: number,
+  scope: Scope,
+  x: Explanation,
+  meta: { model: string; ms: number; attempts: number },
+): string {
+  const out: string[] = [''];
+
+  out.push(`  ${bold(`${file}:${target}`)}`);
+  out.push('');
+
+  if (scope.how === 'declaration') {
+    out.push(`  ${accent(scope.signature)}`);
+    out.push(`  ${dim(`lines ${scope.start}–${scope.end}`)}`);
+  } else {
+    out.push(`  ${dim(`no enclosing function found — read lines ${scope.start}–${scope.end}`)}`);
+  }
+  out.push('');
+  out.push(`  ${x.summary}`);
+  out.push('');
+
+  const section = (label: string, items: string[]): void => {
+    if (items.length === 0) return;
+    out.push(`  ${brass(label)}`);
+    for (const item of items) out.push(`    ${dim('·')} ${item}`);
+    out.push('');
+  };
+
+  section('RECEIVES', x.receives);
+  section('DOES', x.does);
+
+  if (x.returns !== '') {
+    out.push(`  ${brass('RETURNS')}`);
+    out.push(`    ${x.returns}`);
+    out.push('');
+  }
+
+  section('WORTH KNOWING', x.notes);
+
+  const bits = [meta.model, `${meta.ms}ms`];
+  if (meta.attempts > 1) bits.push(`${meta.attempts} attempts`);
+  if (retryStats.retries > 0) {
+    bits.push(`${retryStats.retries} retr${retryStats.retries === 1 ? 'y' : 'ies'}`);
+  }
+  if (retryStats.paces > 0) bits.push(`${retryStats.paces} paced`);
+  out.push(`  ${dim(bits.join(' · '))}`);
   out.push('');
 
   return out.join('\n');
