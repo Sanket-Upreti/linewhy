@@ -72,7 +72,7 @@ export const PROVIDERS: Record<ProviderId, ProviderPreset> = {
     label: 'Ollama (local)',
     baseUrl: 'http://localhost:11434/v1',
     envKey: null,
-    defaultModel: 'qwen3:4b',
+    defaultModel: 'qwen2.5-coder:3b',
     note: 'offline and unlimited; small models fail loudly, which is useful',
   },
   mock: {

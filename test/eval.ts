@@ -9,7 +9,7 @@
  *
  *   node test/eval.ts                          # heuristics only
  *   node test/eval.ts --classifier heuristic,model
- *   node test/eval.ts --classifier model --provider ollama --model qwen3:4b
+ *   node test/eval.ts --classifier model --provider ollama --model qwen2.5-coder:3b
  *   node test/eval.ts --classifier model --runs 3
  *
  * Use --runs before believing any model score. Temperature 0 is not the same

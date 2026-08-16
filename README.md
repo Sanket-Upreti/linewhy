@@ -208,7 +208,7 @@ node src/cli.ts why src/app/page.tsx:40-52 -C ~/code/app --depth 25
 node src/cli.ts why src/lib/auth.ts:142 --json | jq '.layers[].verdict'
 
 # a local model, no key, no network beyond localhost
-node src/cli.ts why src/lib/auth.ts:142 --provider ollama --model qwen3:4b
+node src/cli.ts why src/lib/auth.ts:142 --provider ollama --model qwen2.5-coder:3b
 ```
 
 **Exit codes**
@@ -583,7 +583,7 @@ the score it prints is a measure of judgement, not of plumbing.
 ./test/make-fixture.sh /tmp/strata-fixture
 node test/eval.ts                                   # heuristics only
 node test/eval.ts --classifier heuristic,model      # compare
-node test/eval.ts --classifier model --provider ollama --model qwen3:4b
+node test/eval.ts --classifier model --provider ollama --model qwen2.5-coder:3b
 node test/eval.ts --classifier model --runs 3       # repeat, and flag flakes
 ```
 

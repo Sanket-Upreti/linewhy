@@ -4,6 +4,8 @@
  * strata — dig past the noise commits to the decision behind a line.
  */
 
+import { join } from 'node:path';
+
 import { heuristicClassifier } from './classify.ts';
 import { makeModelClassifier } from './classify-model.ts';
 import { DEFAULT_LOG_PATH, makeShadowClassifier } from './classify-shadow.ts';
@@ -50,7 +52,7 @@ run --provider ollama for a local model.
 examples
   strata why src/lib/auth.ts:142
   strata why src/app/page.tsx:40-52 --depth 25 --classifier heuristic
-  strata why src/lib/auth.ts:142 --provider ollama --model qwen3:4b
+  strata why src/lib/auth.ts:142 --provider ollama --model qwen2.5-coder:3b
 `;
 
 type Args = {
@@ -245,10 +247,23 @@ async function main(): Promise<number> {
 
 // Config comes from .env when present, so a key does not have to be exported
 // into every shell. Absent file is the normal case, not an error.
+//
+// Deliberately strata's own directory, and not the working directory.
+//
+// Installed on PATH, this runs inside other people's repos, and those repos
+// have their own .env full of their own secrets -- database URLs, app keys --
+// which say nothing about strata and should not be read into this process
+// just because you happened to be standing there. Reading cwd also broke the
+// common case outright: a private repo ships a Next.js .env with no STRATA keys
+// in it, so every run from inside that project silently lost the model and
+// fell back to heuristics.
+//
+// Real environment variables still win, since loadEnvFile does not clobber
+// what is already set. Per-invocation overrides are what the flags are for.
 try {
-  process.loadEnvFile();
+  process.loadEnvFile(join(import.meta.dirname, '..', '.env'));
 } catch {
-  /* no .env here */
+  /* no .env alongside strata; keys may still come from the environment */
 }
 
 try {
