@@ -134,6 +134,37 @@ const ICON: Record<Outcome['status'], string> = {
   error: '!',
 };
 
+/**
+ * Progress for multi-run evals, which print nothing until the end.
+ *
+ * A local model takes several seconds a commit, so three runs of eight cases
+ * is ten minutes of silence -- indistinguishable from a hang, which is the
+ * exact failure the backoff reporting in model.ts exists to prevent. It goes to
+ * stderr so `node test/eval.ts > report.txt` still captures a clean report.
+ *
+ * On a terminal it rewrites one line. Redirected to a file it prints a line per
+ * case, since that is where you are watching with `tail -f` and \r is useless.
+ */
+function progress(
+  run: number,
+  runs: number,
+  index: number,
+  total: number,
+  kase: Case,
+  outcome?: Outcome,
+): void {
+  const head = `  run ${run}/${runs} · ${index}/${total} ${kase.id}`;
+  if (process.stderr.isTTY === true) {
+    if (outcome === undefined) process.stderr.write(`\r\x1b[2K${head} …`);
+    return;
+  }
+  if (outcome !== undefined) process.stderr.write(`${head} ${ICON[outcome.status]}\n`);
+}
+
+function clearProgress(): void {
+  if (process.stderr.isTTY === true) process.stderr.write('\r\x1b[2K');
+}
+
 function reportCase(kase: Case, outcome: Outcome): void {
   process.stdout.write(`  ${ICON[outcome.status]} ${outcome.id.padEnd(30)}`);
   if (outcome.status === 'skip') {
@@ -241,13 +272,16 @@ async function main(): Promise<number> {
     const allRuns: Outcome[][] = [];
     for (let run = 1; run <= runs; run += 1) {
       const outcomes: Outcome[] = [];
-      for (const kase of cases) {
+      for (const [i, kase] of cases.entries()) {
+        if (runs > 1) progress(run, runs, i + 1, cases.length, kase);
         const outcome = await runCase(kase, classify, fixture);
         outcomes.push(outcome);
         if (runs === 1) reportCase(kase, outcome);
+        else progress(run, runs, i + 1, cases.length, kase, outcome);
       }
       allRuns.push(outcomes);
     }
+    if (runs > 1) clearProgress();
 
     const flaky = runs > 1 ? reportAcrossRuns(cases, allRuns) : 0;
 
