@@ -552,7 +552,7 @@ and the totals land in the footer, kept separate from the wall clock so a slow
 classifier is distinguishable from a slow provider:
 
 ```
-classifier: model (Groq · llama-3.3-70b-versatile) · 8 calls · 4210ms · 6 retries (12.0s waiting)
+classifier: model (Groq · openai/gpt-oss-120b) · 8 calls · 4210ms · 6 retries (12.0s waiting)
 ```
 
 The eval footer reports the same as `6 retries, 12.0s throttled`, reset per
@@ -690,6 +690,27 @@ heuristic  ·  2 runs
 
 **The heuristic baseline is 4/8.** Beating it is the bar for any prompt change.
 Without a number here, prompt work is indistinguishable from superstition.
+
+### Measured baselines
+
+All at `--runs 3` on the same eight cases. A range means the runs disagreed.
+
+| classifier | score | wall clock | notes |
+| --- | --- | --- | --- |
+| heuristic | 4/8 | 0.6s | no key, no network |
+| Groq · `openai/gpt-oss-120b` | 5–6/8 | 198s | best measured; `rename-over-fix` flaky 2/3 |
+| Google AI Studio · `gemini-flash-lite-latest` | 5/8 | 10s | stable |
+| Ollama · `qwen2.5-coder:3b` | 5/8 | 298s | stable, fully local |
+
+Groq's wall clock is almost entirely **pacing, not thinking** — 158s of that 198s
+was spent sleeping off the free tier's token budget. On a paid key the same work
+is well under a minute.
+
+The three model classifiers fail on the *same* boundary: a commit that changes
+content without changing meaning (`styling-class-over-feature`,
+`private-repo-cursor-class`). Two attempts to teach that boundary in prompt prose
+both regressed a neighbouring case, which is why the next move is to change the
+evidence the classifier sees rather than the wording it is asked with.
 
 ### Always use `--runs` before believing a model score
 

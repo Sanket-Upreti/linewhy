@@ -324,7 +324,7 @@ strata: Groq rate-limited — waiting 8.0s, then attempt 2/3
 on stderr (never stdout, so `--json` stays clean), and a total in the footer:
 
 ```
-classifier: model (Groq · llama-3.3-70b-versatile) · 8 calls · 4210ms · 6 retries (12.0s waiting)
+classifier: model (Groq · openai/gpt-oss-120b) · 8 calls · 4210ms · 6 retries (12.0s waiting)
 ```
 
 Adding that visibility immediately exposed a bug worth knowing about: the loop
