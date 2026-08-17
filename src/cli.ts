@@ -252,13 +252,18 @@ async function runWhat(args: Args, root: string, file: string, line: number): Pr
 async function main(): Promise<number> {
   const args = parseArgs(process.argv.slice(2));
 
-  if (args.help || args.command === undefined) {
-    process.stdout.write(USAGE);
-    return args.command === undefined && !args.help ? 2 : 0;
-  }
+  // Before the missing-command check: --version is a complete request on its
+  // own. Testing it after meant bare `strata --version` printed usage and
+  // exited 2, while `strata why --version` worked -- backwards, and the shape
+  // every install script and package manager probes first.
   if (args.version) {
     process.stdout.write(`${VERSION}\n`);
     return 0;
+  }
+  if (args.help || args.command === undefined) {
+    process.stdout.write(USAGE);
+    // Asking for help succeeded. Only a bare invocation is a usage error.
+    return args.command === undefined && !args.help ? 2 : 0;
   }
   if (args.command !== 'why' && args.command !== 'what') {
     throw new UsageError(`unknown command '${args.command}' — try 'why' or 'what'`);
