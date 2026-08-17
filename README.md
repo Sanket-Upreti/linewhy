@@ -700,7 +700,7 @@ All at `--runs 3` on the same eight cases. A range means the runs disagreed.
 | heuristic | 4/8 | 0.3s | no key, no network |
 | Groq · `openai/gpt-oss-120b` | 7–8/8 | 224s | best measured; `private-repo-cursor-class` flaky 1/3 |
 | Google AI Studio · `gemini-flash-lite-latest` | 6/8 | 380s | stable |
-| Ollama · `qwen2.5-coder:3b` | 5/8 | 298s | last measured before rule 5 |
+| Ollama · `qwen2.5-coder:3b` | 6/8 | 690s | stable, fully local, no key |
 
 Both hosted classifiers' wall clocks are almost entirely **pacing, not
 thinking** — 160s of Groq's 224s and 291s of Gemini's 380s were spent sleeping
@@ -744,9 +744,18 @@ toward "cosmetic" would show up immediately:
 | with rule 5 | **4/4** | 4/4 |
 
 Full set: Groq 5–6/8 → **7–8/8** (`rename-over-fix` also stopped being flaky),
-Gemini 5/8 → **6/8**. The lesson is that a case failing for two different
-reasons looks identical from the score, and the diagnosis is worth testing
-directly before building the fix it implies.
+Gemini 5/8 → **6/8**, Ollama `qwen2.5-coder:3b` 5/8 → **6/8**. All three gained
+exactly the styling case, which is the strongest evidence the rule is teaching
+the boundary rather than flattering one model's quirks — a 3B model running
+locally picked it up as readily as a 120B one. The lesson is that a case failing
+for two different reasons looks identical from the score, and the diagnosis is
+worth testing directly before building the fix it implies.
+
+Ollama's wall clock roughly doubled against its pre-rule-5 run. That is not the
+rule's token cost: `max_tokens` was measured at 300 against 1200 on the same
+prompt and the model stopped on its own at ~130 characters either way. It is
+that peeling further means more calls per case, on a box where a single local
+classification swings between 11s and 21s.
 
 `private-repo-cursor-class` now fails differently: it peels *past* the cursor
 sweep correctly, then sometimes one layer too far, through a redesign commit
