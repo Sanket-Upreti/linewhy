@@ -31,7 +31,11 @@ export const PROVIDERS: Record<ProviderId, ProviderPreset> = {
     label: 'Groq',
     baseUrl: 'https://api.groq.com/openai/v1',
     envKey: 'GROQ_API_KEY',
-    defaultModel: 'llama-3.3-70b-versatile',
+    // Groq dropped every Llama chat model; llama-3.3-70b-versatile 404s.
+    // gpt-oss-120b is the strongest general model left on the free tier and,
+    // unlike qwen3.6-27b, keeps its chain of thought in a separate
+    // `reasoning` field instead of emitting <think> blocks into content.
+    defaultModel: 'openai/gpt-oss-120b',
     note: 'free tier, very fast — the best default for a loop',
   },
   cerebras: {
@@ -418,7 +422,12 @@ export async function chat(req: ChatRequest, cfg: ModelConfig): Promise<ChatResu
   const body = JSON.stringify({
     model: cfg.model,
     temperature: req.temperature ?? 0,
-    max_tokens: req.maxTokens ?? 300,
+    // 300 was sized for models that answer directly. A reasoning model spends
+    // this budget thinking and emits nothing, which Groq's JSON validator
+    // rejects as a 400 with an empty `failed_generation` -- it looks like a
+    // prompt bug and is really a truncation. The cap only bounds a runaway;
+    // an answer that fits still costs what it costs.
+    max_tokens: req.maxTokens ?? 1200,
     // Portable across all six providers. Stricter json_schema support is
     // uneven, so the schema lives in the prompt and is checked on our side.
     response_format: { type: 'json_object' },
