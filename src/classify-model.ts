@@ -31,6 +31,8 @@ Rules that matter:
 
 4. If you cannot decide, answer "semantic" with low confidence. Stopping the search on a commit that might be wrong is better than digging straight past the right one.
 
+5. Appearance is not behaviour. A CSS class, colour, cursor, label, or wrapper element changes how something LOOKS; that is cosmetic here even though a user would notice it. Behaviour means what the code COMPUTES or DECIDES: a value, a condition, a call, control flow, an error path.
+
 Reply with JSON and nothing else:
 {"kind": "cosmetic" | "semantic", "confidence": 0.0-1.0, "reason": "one sentence, under 140 characters, about this commit and this range"}
 

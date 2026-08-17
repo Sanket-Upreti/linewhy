@@ -697,20 +697,61 @@ All at `--runs 3` on the same eight cases. A range means the runs disagreed.
 
 | classifier | score | wall clock | notes |
 | --- | --- | --- | --- |
-| heuristic | 4/8 | 0.6s | no key, no network |
-| Groq · `openai/gpt-oss-120b` | 5–6/8 | 198s | best measured; `rename-over-fix` flaky 2/3 |
-| Google AI Studio · `gemini-flash-lite-latest` | 5/8 | 10s | stable |
-| Ollama · `qwen2.5-coder:3b` | 5/8 | 298s | stable, fully local |
+| heuristic | 4/8 | 0.3s | no key, no network |
+| Groq · `openai/gpt-oss-120b` | 7–8/8 | 224s | best measured; `private-repo-cursor-class` flaky 1/3 |
+| Google AI Studio · `gemini-flash-lite-latest` | 6/8 | 380s | stable |
+| Ollama · `qwen2.5-coder:3b` | 5/8 | 298s | last measured before rule 5 |
 
-Groq's wall clock is almost entirely **pacing, not thinking** — 158s of that 198s
-was spent sleeping off the free tier's token budget. On a paid key the same work
-is well under a minute.
+Both hosted classifiers' wall clocks are almost entirely **pacing, not
+thinking** — 160s of Groq's 224s and 291s of Gemini's 380s were spent sleeping
+off a free tier's token budget. On a paid key the same work is under a minute.
 
-The three model classifiers fail on the *same* boundary: a commit that changes
-content without changing meaning (`styling-class-over-feature`,
-`private-repo-cursor-class`). Two attempts to teach that boundary in prompt prose
-both regressed a neighbouring case, which is why the next move is to change the
-evidence the classifier sees rather than the wording it is asked with.
+### The presentational boundary, and what actually fixed it
+
+Every model classifier used to fail the same two cases: a commit that changes
+content without changing *meaning*. `styling-class-over-feature` adds
+`cursor-pointer` to a `className` that a feature commit created, and the
+classifier stopped there.
+
+Two early attempts to fix it with prompt prose both regressed a neighbouring
+case, and the conclusion drawn — recorded here for a while — was that the
+evidence had to change rather than the wording. **That was wrong**, and the way
+it was wrong is worth keeping.
+
+The assumed cause was `novelLines()`: it is a whitespace-squashed *exact*
+comparison, so a one-token insertion into a `className` is reported in exactly
+the same shape as a wholly new line, and rule 2 tells the model to trust it.
+Feeding the model a token-level intra-line diff instead should have fixed it.
+
+It did not. The model still answered semantic, with a coherent justification:
+*"adds cursor-pointer class, changing UI interaction behavior."* It had never
+misread the evidence. It disagreed about the **definition** — and not
+unreasonably, since a cursor change is something a user can see.
+
+So the fix was to define the term, which is rule 5:
+
+> Appearance is not behaviour. A CSS class, colour, cursor, label, or wrapper
+> element changes how something LOOKS; that is cosmetic here even though a user
+> would notice it.
+
+Measured before committing it, on the styling case against the `chore that
+really did change behaviour` guard case, so a rule that just biased everything
+toward "cosmetic" would show up immediately:
+
+| | styling (want cosmetic) | bracket (want semantic) |
+| --- | --- | --- |
+| without rule 5 | 0/4 | 4/4 |
+| with rule 5 | **4/4** | 4/4 |
+
+Full set: Groq 5–6/8 → **7–8/8** (`rename-over-fix` also stopped being flaky),
+Gemini 5/8 → **6/8**. The lesson is that a case failing for two different
+reasons looks identical from the score, and the diagnosis is worth testing
+directly before building the fix it implies.
+
+`private-repo-cursor-class` now fails differently: it peels *past* the cursor
+sweep correctly, then sometimes one layer too far, through a redesign commit
+that restructured the markup. Whether a redesign that re-emits a line decided
+that line is a genuinely harder question than the one rule 5 answers.
 
 ### Always use `--runs` before believing a model score
 
