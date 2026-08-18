@@ -9,12 +9,43 @@
  */
 
 import { novelLines } from './classify.ts';
+import { identifierSubstitutions } from './rename.ts';
 import { type ChatResult, type ModelConfig, chat } from './model.ts';
 import type { Classifier, ClassifyInput, Verdict } from './types.ts';
 
 /** Keep one commit's evidence bounded. Long diffs are usually bulk sweeps. */
 export const MAX_DIFF_LINES = 120;
 
+/**
+ * The worked examples must not resemble any case in `test/cases.json`.
+ *
+ * They did, for a while, and it was invisible: the first example was
+ * `src/auth/session.js:3` with `refreshWindowMs: 90_000`, which is
+ * `prettier-over-fix` verbatim, and the second was `src/http/retry.js` with
+ * `base * 2 ** attempt`, which is `rename-over-fix` one identifier away. Two of
+ * eight cases were being scored partly on recall.
+ *
+ * It surfaced when `qwen2.5-coder:3b` answered the rename case with *"the
+ * subject says refactor but the behaviour changed"* — the second example's
+ * reason, near-verbatim, about a commit whose subject is "Give the base delay a
+ * clearer name" and contains no such word. A small model copies the nearest
+ * example instead of reading the evidence, so a colliding example is not just
+ * an inflated score, it is a wrong answer the rules cannot reach.
+ *
+ * Every example here is therefore a different file, language and domain from
+ * anything the eval traces.
+ *
+ * Three is deliberate; a fourth was tried and reverted. De-colliding left two
+ * cosmetic examples to one semantic, and the 3B started calling real fixes
+ * cosmetic — *"Only the padding logic changed; the traced line is identical
+ * apart from the padding function call"*, which says the logic changed and then
+ * labels it cosmetic, in the first example's phrasing. Adding a balancing
+ * semantic example (`sort.Slice` to `sort.SliceStable`) did not fix that and
+ * cost the rename case instead, 4/4 to 0/4: it is also a one-token change, so
+ * the 3B copied it for the rename. Every example is a magnet for whatever most
+ * resembles it, and adding one to fix a case moves the failure rather than
+ * removing it. Change these only with `test/eval.ts --runs 3` on every provider.
+ */
 const SYSTEM_PROMPT = `You decide whether one git commit is responsible for what a specific range of lines MEANS.
 
 Answer "semantic" when the commit changed what those lines do: a value, a condition, a call, an argument, control flow, an exported shape, an error path.
@@ -33,42 +64,66 @@ Rules that matter:
 
 5. Appearance is not behaviour. A CSS class, colour, cursor, label, or wrapper element changes how something LOOKS; that is cosmetic here even though a user would notice it. Behaviour means what the code COMPUTES or DECIDES: a value, a condition, a call, control flow, an error path.
 
+6. RENAMED IDENTIFIERS lists name swaps that make a novel line identical to a line that was removed — the line is unchanged apart from those names. If it lists any, answer "cosmetic": the range computes exactly what it computed before, and a name is not a decision. If it says (none), this rule tells you nothing either way.
+
 Reply with JSON and nothing else:
 {"kind": "cosmetic" | "semantic", "confidence": 0.0-1.0, "reason": "one sentence, under 140 characters, about this commit and this range"}
 
-Two worked examples.
+Three worked examples. The removed side comes first, as it does in the real input.
 
 INPUT:
 COMMIT
   subject: chore: run prettier across src/
   files changed: 12 (0 renames)
 TRACED RANGE
-  src/auth/session.js:3
+  src/config/limits.ts:5
 DIFF
-@@ -2,3 +3,1 @@
-+    refreshWindowMs: 90_000,
--  cookieName: "sid",
--  refreshWindowMs: 90_000,
--  sameSite: "lax",
+@@ -4,3 +5,1 @@
+-  maxUploadBytes: 5_000_000,
+-  maxConcurrentJobs: 4,
+-  region: "eu-west-1",
++    maxConcurrentJobs: 4,
 NOVEL LINES
+  (none)
+RENAMED IDENTIFIERS
   (none)
 OUTPUT:
 {"kind":"cosmetic","confidence":0.95,"reason":"Only indentation changed; the traced line is identical apart from leading whitespace."}
 
 INPUT:
 COMMIT
-  subject: refactor: tidy up the retry helper
+  subject: refactor: simplify the upload guard
   files changed: 2 (0 renames)
 TRACED RANGE
-  src/http/retry.js:8
+  src/upload/guard.py:8
 DIFF
 @@ -6,2 +8,1 @@
-+  const delay = base * 2 ** attempt;
--  const delay = base * attempt;
+-    if not user.verified and not user.trusted:
++    if not user.verified:
 NOVEL LINES
-  + const delay = base * 2 ** attempt;
+  + if not user.verified:
+RENAMED IDENTIFIERS
+  (none)
 OUTPUT:
-{"kind":"semantic","confidence":0.9,"reason":"Backoff went from linear to exponential; the subject says refactor but the behaviour changed."}`;
+{"kind":"semantic","confidence":0.9,"reason":"The guard lost a clause, so trusted users are now rejected too; the subject calls it a simplification."}
+
+INPUT:
+COMMIT
+  subject: Use a clearer name for the window size
+  files changed: 1 (0 renames)
+TRACED RANGE
+  src/stats/rolling.rs:12
+DIFF
+@@ -10,2 +12,1 @@
+-fn rolling_mean(values: &[f64], n: usize) -> f64 {
+-    let head = &values[values.len() - n..];
++    let head = &values[values.len() - window..];
+NOVEL LINES
+  + let head = &values[values.len() - window..];
+RENAMED IDENTIFIERS
+  n -> window
+OUTPUT:
+{"kind":"cosmetic","confidence":0.9,"reason":"The window length is only spelled differently; the slice taken is the same one."}`;
 
 export function buildPrompt(input: ClassifyInput): string {
   const { commit, shape, target } = input;
@@ -98,6 +153,15 @@ export function buildPrompt(input: ClassifyInput): string {
           .map((l) => `  +${l}`)
           .join('\n');
 
+  // Reported even when empty. An explicit "(none)" is a claim the detector
+  // looked and found nothing; a missing section is just a missing section, and
+  // rule 6 needs to know the difference.
+  const renames = identifierSubstitutions(added, removed);
+  const renameBlock =
+    renames.length === 0
+      ? '  (none)'
+      : renames.map((r) => `  ${r.from} -> ${r.to}`).join('\n');
+
   return [
     'COMMIT',
     `  subject: ${commit.subject}`,
@@ -114,6 +178,9 @@ export function buildPrompt(input: ClassifyInput): string {
     '',
     'NOVEL LINES  (present after, absent before, ignoring whitespace)',
     novelBlock,
+    '',
+    'RENAMED IDENTIFIERS  (swaps that make a novel line identical to a removed one)',
+    renameBlock,
   ].join('\n');
 }
 

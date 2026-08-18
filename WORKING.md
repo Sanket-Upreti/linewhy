@@ -215,6 +215,14 @@ descent stops at full confidence. That is not a tuning problem — it is the
 boundary of what pattern matching can see, and it is the entire reason there is
 a model classifier.
 
+One narrow slice of that turned out to be separable after all: `src/rename.ts`
+can tell that a novel line is a removed line with names swapped. It is
+deliberately **not** wired into the heuristics. It is a syntactic guess with no
+notion of what a name means, and it is handed to the model as evidence, where a
+reader weighs it against the subject, the diff and everything else. Given to the
+heuristics it would be the only voice in the room, and a wrong guess would peel
+past the answer with nothing to check it.
+
 ---
 
 ## Stage 3: the descent

@@ -693,18 +693,25 @@ Without a number here, prompt work is indistinguishable from superstition.
 
 ### Measured baselines
 
-All at `--runs 3` on the same eight cases. A range means the runs disagreed.
+All at `--runs 3` on the same eight cases; wall clock is the total for three
+runs. Every case landed the same way in all three runs, so there are no ranges.
 
 | classifier | score | wall clock | notes |
 | --- | --- | --- | --- |
-| heuristic | 4/8 | 0.3s | no key, no network |
-| Groq · `openai/gpt-oss-120b` | 7–8/8 | 224s | best measured; `private-repo-cursor-class` flaky 1/3 |
-| Google AI Studio · `gemini-flash-lite-latest` | 6/8 | 380s | stable |
-| Ollama · `qwen2.5-coder:3b` | 6/8 | 690s | stable, fully local, no key |
+| heuristic | 4/8 | 0.2s | no key, no network |
+| Groq · `openai/gpt-oss-120b` | **7/8** | 320s | best measured; 256s of it paced |
+| Google AI Studio · `gemini-flash-lite-latest` | **7/8** | 402s | 298s of it paced |
+| Ollama · `qwen2.5-coder:3b` | 6/8 | 439s | fully local, no key |
 
-Both hosted classifiers' wall clocks are almost entirely **pacing, not
-thinking** — 160s of Groq's 224s and 291s of Gemini's 380s were spent sleeping
-off a free tier's token budget. On a paid key the same work is under a minute.
+Both hosted classifiers' wall clocks are mostly **pacing, not thinking** — 80%
+and 74% of the total was spent asleep waiting on a free tier's token budget. On
+a paid key the same work is a couple of minutes.
+
+The one case none of them get is `private-repo-cursor-class`, and all three now
+fail it the same way: they peel the cursor sweep correctly and then go one layer
+too far, through a commit that redesigned the markup. Whether a redesign that
+re-emits a line is the commit that decided it is a harder question than any rule
+here answers.
 
 ### The presentational boundary, and what actually fixed it
 
@@ -751,16 +758,148 @@ locally picked it up as readily as a 120B one. The lesson is that a case failing
 for two different reasons looks identical from the score, and the diagnosis is
 worth testing directly before building the fix it implies.
 
-Ollama's wall clock roughly doubled against its pre-rule-5 run. That is not the
-rule's token cost: `max_tokens` was measured at 300 against 1200 on the same
-prompt and the model stopped on its own at ~130 characters either way. It is
-that peeling further means more calls per case, on a box where a single local
+Those three figures were measured before the worked examples were found to
+duplicate two eval cases (below), so treat them as the shape of the gain rather
+than the level. The table above supersedes them.
+
+An aside worth keeping: Ollama's wall clock roughly doubled here, and it is not
+the rule's token cost. `max_tokens` was measured at 300 against 1200 on the same
+prompt and the model stopped on its own at ~130 characters either way. Peeling
+further simply means more calls per case, on a box where one local
 classification swings between 11s and 21s.
 
-`private-repo-cursor-class` now fails differently: it peels *past* the cursor
-sweep correctly, then sometimes one layer too far, through a redesign commit
-that restructured the markup. Whether a redesign that re-emits a line decided
-that line is a genuinely harder question than the one rule 5 answers.
+### The lopsided hunk hides a rename
+
+`rename-over-fix` is the case rule 5 did not touch. A commit renames `baseMs` to
+`baseDelayMs`; the deciding commit one layer below it changed linear backoff to
+exponential. Every classifier stopped on the rename.
+
+The evidence is why. `git log -L` scopes the added side to the traced line but
+emits a wider removed side, so the entire diff the model sees is:
+
+```diff
+-export function retryDelay(attempt, baseMs = 200) {
+-  const delay = baseMs * 2 ** attempt;
++  const delay = baseDelayMs * 2 ** attempt;
+```
+
+The old name's declaration appears only as a deletion, and `novelLines()` — a
+whitespace-squashed *exact* comparison — reports the new line as wholly novel.
+The 3B model read that exactly as written: *"introducing a new variable."* It
+was not confused. It was told a variable appeared, and by that evidence one had.
+
+Four probes separated the two failures this could be, four samples each:
+
+| what the model was given | lands on the fix | its own stated reason |
+| --- | --- | --- |
+| the prompt as it stood | 0/4 | "introducing a new variable" — wrong |
+| a `RENAMED IDENTIFIERS` section | 0/4 | "renamed a variable **and** changed the computation" |
+| a prose rule, no new evidence | 0/4 | "the name changed, but the computation remains the same" — **right** |
+| both together | **4/4** | — |
+
+The third row is the interesting one. Given prose alone the model writes the
+correct cosmetic argument and then emits `semantic` anyway — every time, at
+confidence 0.9. That is not a reading failure, it is a failure to map a correct
+observation onto a label. Naming the verdict fixes it, but only once the
+evidence supports the claim. Each half alone is worth nothing.
+
+So `src/rename.ts` answers one narrow question: **is there a consistent set of
+name swaps that makes a novel line identical to a line that was removed?** If
+there is, the line computes what it computed before, and rule 6 says so.
+
+#### Being wrong rarely matters more than being right often
+
+A missed rename costs one case. A *false* rename tells the model a real change
+is only a new name, and the descent peels straight past the commit it was sent
+to find. `parseInt` to `parseFloat` is one token apart and is a different
+function; `Math.min` to `Math.max` is one token apart and is a different
+decision. A swap is therefore rejected when either name is called or read off an
+object, when either is a language keyword, when a line needs more than two swaps
+to explain (`x = a + b` and `y = c + d` share a skeleton and nothing else), and
+when the swaps across one commit contradict each other.
+
+That list was not complete on the first try. Tracing 291 sampled lines through a
+real repo's history turned up three firings, and two were the same mistake:
+
+```
+</td>   ->  </tr>          claims: td -> tr
+</Link> ->  </div>         claims: Link -> div
+```
+
+A JSX closing tag is one identifier apart from a different JSX closing tag, and
+swapping it is a structural change, not a rename. Tags are now excluded — by
+strict adjacency to `<` or `</`, so that `attempt < maxRetries` becoming
+`attempt < maxAttempts` still reads as the rename it is. The third firing was
+`snapshot -> point`, which turned out to be a genuine rename in that commit. On
+the eight eval cases the section fires on exactly one commit, the intended one.
+
+Known limitation: renaming an **exported** symbol is called cosmetic here, and
+to a consumer of that module it is not. strata asks what put a line in *this*
+file, so the answer is defensible — but it is the one most likely to be argued
+with.
+
+### The worked examples were two of the eval cases
+
+Rule 6 took Groq to 8/8 and Gemini to 7/8 and left `qwen2.5-coder:3b` at 0/3 on
+the one case it was built for. Probing the production prompt directly gave the
+same answer four times out of four:
+
+> semantic (0.9) — The commit renamed a variable... **The subject indicates a
+> refactor, but the behavior changed.**
+
+The commit's subject is *"Give the base delay a clearer name"*. It does not
+contain the word refactor. The model was not reading the input; it was reciting
+the prompt's own second worked example, whose output reason ends *"the subject
+says refactor but the behaviour changed"* — at the same confidence, 0.9.
+
+Looking at why it reached for that one:
+
+| worked example | eval case |
+| --- | --- |
+| `src/auth/session.js:3`, `refreshWindowMs: 90_000` | `prettier-over-fix`, **identical** |
+| `src/http/retry.js`, `const delay = base * 2 ** attempt` | `rename-over-fix`, one identifier away |
+
+Both examples were written before the fixture and the fixture was written from
+the same instincts, so they converged without anyone noticing. Two of eight
+cases were being scored partly on recall, and on the third case the resemblance
+did not inflate a score, it **caused a wrong answer that no rule could reach** —
+a small model copies the nearest example instead of applying rule 6.
+
+All three examples now use a different file, language and domain from anything
+the eval traces, and they show the removed side first, as the real input does.
+On the 3B, with no other change:
+
+| | rename (want cosmetic) | bracket (want semantic) |
+| --- | --- | --- |
+| colliding examples | 0/4 | 4/4 |
+| decontaminated | **4/4** | 4/4 |
+
+The rule was never the problem. The lesson is narrower than "don't overfit": a
+worked example is *evidence* to a small model, not illustration, and an example
+that resembles the input outranks any rule written above it.
+
+#### The obvious follow-up did not work
+
+Decontaminating left three examples, two cosmetic to one semantic, and the 3B
+promptly went the other way — it called the *real fix* under `bot-sweep-over-fix`
+cosmetic, 4/4, reasoning *"Only the padding logic changed; the traced line is
+identical apart from the padding function call."* It says the logic changed and
+then labels it cosmetic, in the first example's phrasing. That case had been
+passing 3/3 before.
+
+Label imbalance was the obvious culprit, so a fourth example was added to make
+it two and two: `sort.Slice` becoming `sort.SliceStable`, semantic, in Go, in a
+domain nothing else touches. It did not fix `bot-sweep-over-fix` — still 0/4 —
+and it cost `rename-over-fix`, 4/4 back down to 0/4. `sort.Slice` to
+`sort.SliceStable` is also a one-token change, so it simply became the nearest
+example for the rename.
+
+It was reverted. Every example is a magnet for whatever most resembles it, and
+on a 3B that outranks the rules, so adding one to fix a case moves the failure
+rather than removing it. Ollama's 6/8 is where that stops: both of its misses
+are overshoots, and both are the model copying an example instead of applying
+rule 6. A bigger model does not have the problem — Groq and Gemini read the
+rules and both sit at 7/8.
 
 ### Always use `--runs` before believing a model score
 
