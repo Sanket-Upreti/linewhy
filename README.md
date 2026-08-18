@@ -696,6 +696,11 @@ Without a number here, prompt work is indistinguishable from superstition.
 All at `--runs 3` on the same eight cases; wall clock is the total for three
 runs. Every case landed the same way in all three runs, so there are no ranges.
 
+**These are the eight-case numbers.** Five real-repo cases were added afterwards
+(see *Cases from repositories nobody wrote for the eval*); the model classifiers
+have not been re-measured against the thirteen-case set yet, and the heuristics
+score 8/13 on it.
+
 | classifier | score | wall clock | notes |
 | --- | --- | --- | --- |
 | heuristic | 4/8 | 0.2s | no key, no network |
@@ -917,11 +922,43 @@ right. The summary reports a range (`3–4/8`) whenever runs disagree.
 
 Cases live in `test/cases.json`. `$FIXTURE` and `$HOME` are expanded, and a case
 whose repo is missing is **skipped rather than failed**, so the fixture cases
-run anywhere while the real-repo case only runs on your machine.
+run anywhere while the real-repo cases only run on the machine that has them.
 
 The eval deliberately builds the model classifier **without** a heuristic
 fallback. In the CLI, degrading is right; in an eval it would quietly score the
 wrong classifier and report a number you cannot trust.
+
+### Cases from repositories nobody wrote for the eval
+
+Six of the first eight cases were fixtures built by `test/make-fixture.sh` to
+fail in ways already understood, which is close to grading your own homework.
+Five cases now come from **slackctx**, a Slack-thread-to-markdown tool with 19
+commits of ordinary history and no idea strata exists:
+
+| case | traced line | answer |
+| --- | --- | --- |
+| `slackctx-reindent-under-real-fix` | `client/converter.ts:29` | peel to `6db853c` |
+| `slackctx-extract-rename` | `convert/format.ts:19` | peel to `0098984` |
+| `slackctx-regex-tightened` | `client/markdown.ts:21` | **stop** at `47c10e8` |
+| `slackctx-signature-under-layout-fix` | `client/dom.ts:19` | **stop** at `3e3da1b` |
+| `slackctx-request-field` | `client/popup.ts:87` | **stop** at `8b2c47a` |
+
+They were chosen by scanning every tracked line for one whose `git log -L`
+history has two or more commits, then reading the diffs. **The ground truth was
+written down before any classifier ran against them** — otherwise you are not
+building an eval, you are recording what the tool already does.
+
+Three of the five are stops, deliberately. The first eight cases were seven
+peels to one stop, which quietly rewards any classifier that leans cosmetic; the
+set is now nine to four. The heuristics score 4/5 on these new cases for exactly
+that reason — they default to stopping — which is the imbalance being corrected,
+not a sign the heuristics improved.
+
+What the real repo offers that a fixture cannot is commits that are *both*
+things at once. `3e3da1b` re-indented one line of `converter.ts` while adding a
+real callback eight lines above it, so the same commit must be peeled at one
+line and stopped at another. And its subject — *"give the editor room and keep
+its direction control in reach"* — argues for cosmetic in both places.
 
 ### Testing without a key
 

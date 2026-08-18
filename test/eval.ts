@@ -127,6 +127,15 @@ function buildClassifier(name: string): Classifier {
   return makeModelClassifier(cfg);
 }
 
+/**
+ * Width of the id column, set once from the loaded cases.
+ *
+ * It was a hardcoded 30, which was fine until a case id was longer than that
+ * and the commit ran straight into it: `slackctx-request-field8b2c47a`. The
+ * continuation lines below indent to match, so they are all derived from this.
+ */
+let idWidth = 30;
+
 const ICON: Record<Outcome['status'], string> = {
   pass: '✓',
   fail: '✗',
@@ -166,7 +175,7 @@ function clearProgress(): void {
 }
 
 function reportCase(kase: Case, outcome: Outcome): void {
-  process.stdout.write(`  ${ICON[outcome.status]} ${outcome.id.padEnd(30)}`);
+  process.stdout.write(`  ${ICON[outcome.status]} ${outcome.id.padEnd(idWidth)}`);
   if (outcome.status === 'skip') {
     process.stdout.write(`skipped — ${outcome.detail}\n`);
     return;
@@ -178,7 +187,7 @@ function reportCase(kase: Case, outcome: Outcome): void {
   process.stdout.write(`${outcome.got}\n`);
   if (outcome.status === 'fail') {
     const want = kase.expect.subjectContains ?? kase.expect.sha ?? '?';
-    process.stdout.write(`${' '.repeat(35)}expected: ${want}\n`);
+    process.stdout.write(`${' '.repeat(idWidth + 5)}expected: ${want}\n`);
   }
 }
 
@@ -200,7 +209,7 @@ function reportAcrossRuns(cases: Case[], runs: Outcome[][]): number {
     const first = per[0] as Outcome;
 
     if (scored === 0) {
-      process.stdout.write(`  ${ICON[first.status]} ${kase.id.padEnd(30)}${' '.repeat(6)}${first.status === 'skip' ? `skipped — ${first.detail}` : `error — ${first.detail}`}\n`);
+      process.stdout.write(`  ${ICON[first.status]} ${kase.id.padEnd(idWidth)}${' '.repeat(6)}${first.status === 'skip' ? `skipped — ${first.detail}` : `error — ${first.detail}`}\n`);
       continue;
     }
 
@@ -208,17 +217,17 @@ function reportAcrossRuns(cases: Case[], runs: Outcome[][]): number {
     if (!stable) flaky += 1;
     const icon = passes === scored ? ICON.pass : passes === 0 ? ICON.fail : '~';
 
-    process.stdout.write(`  ${icon} ${kase.id.padEnd(30)}${`${passes}/${scored}`.padEnd(6)}`);
+    process.stdout.write(`  ${icon} ${kase.id.padEnd(idWidth)}${`${passes}/${scored}`.padEnd(6)}`);
     if (stable) {
       process.stdout.write(`${first.got}\n`);
     } else {
       const seen = [...new Set(per.map((o) => o.got))];
       process.stdout.write(`FLAKY — landed on ${seen.length} different commits\n`);
-      for (const got of seen) process.stdout.write(`${' '.repeat(41)}${got}\n`);
+      for (const got of seen) process.stdout.write(`${' '.repeat(idWidth + 11)}${got}\n`);
     }
     if (passes < scored) {
       const want = kase.expect.subjectContains ?? kase.expect.sha ?? '?';
-      process.stdout.write(`${' '.repeat(41)}expected: ${want}\n`);
+      process.stdout.write(`${' '.repeat(idWidth + 11)}expected: ${want}\n`);
     }
   }
 
@@ -244,6 +253,7 @@ async function main(): Promise<number> {
 
   const raw = await readFile(join(HERE, 'cases.json'), 'utf8');
   const { cases } = JSON.parse(raw) as { cases: Case[] };
+  idWidth = Math.max(...cases.map((c) => c.id.length)) + 2;
 
   if (!existsSync(fixture)) {
     process.stderr.write(
