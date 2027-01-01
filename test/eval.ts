@@ -139,7 +139,7 @@ function buildClassifier(name: string): Classifier {
  * Width of the id column, set once from the loaded cases.
  *
  * It was a hardcoded 30, which was fine until a case id was longer than that
- * and the commit ran straight into it: `thread-mark-request-field8b2c47a`. The
+ * and the commit ran straight into it: `thread-mark-request-field` and the SHA with no gap. The
  * continuation lines below indent to match, so they are all derived from this.
  */
 let idWidth = 30;

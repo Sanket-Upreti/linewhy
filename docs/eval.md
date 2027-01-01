@@ -92,7 +92,7 @@ heuristic  ·  2 runs
   ✗ chore-that-changed-behaviour  0/2   24c58c7 Add bracket lookup
                                          expected: tidy up bracket lookup
   ✓ comment-over-fix              2/2   95897cb fix: raise cache ttl to 5 minutes …
-  ✗ private-repo-cursor-class       0/2   a1b2c3d (a cursor sweep across 24 files)
+  ✗ private-repo-cursor-class     0/2   a1b2c3d (a cursor sweep across 24 files)
                                          expected: Add list filter
 ────────────────────────────────────────────────────────────────────────
   4/8 correct · 2 runs, stable · 606ms
@@ -108,8 +108,12 @@ runs. Every case landed the same way in all three runs, so there are no ranges.
 
 **These are the eight-case numbers.** Five real-repo cases were added afterwards
 (see *Cases from repositories nobody wrote for the eval*); the model classifiers
-have not been re-measured against the thirteen-case set yet, and the heuristics
-score 8/13 on it.
+have not been re-measured against the larger set yet.
+
+One of the eight, `private-repo-cursor-class`, came from a private repository and is
+no longer in `test/cases.json`. Nothing got it right, so without it the scores are
+heuristic 4/7, Groq 7/7, Gemini 7/7 and Ollama 6/7. **The heuristics score 8/12 on the
+current set.**
 
 | classifier | score | wall clock | notes |
 | --- | --- | --- | --- |
@@ -336,12 +340,11 @@ clone beside strata, at the commit they were written for:
 
 ```sh
 git clone https://github.com/Sanket-Upreti/thread-mark.git ../thread-mark
-git -C ../thread-mark checkout bcf0054
+cd ../thread-mark
+git checkout "$(git log -1 --format=%H --grep='save threads in a repo')"
 ```
 
-`STRATA_THREAD_MARK` points to a clone in another place. `private-repo-cursor-class`
-comes from a private repository, so it is always skipped for you: expect 8/12
-from the heuristics, not 8/13.
+`STRATA_THREAD_MARK` points to a clone in another place.
 
 The eval deliberately builds the model classifier **without** a heuristic
 fallback. In the CLI, degrading is right; in an eval it would quietly score the
@@ -357,11 +360,11 @@ commits of ordinary history and no idea strata exists:
 
 | case | traced line | answer |
 | --- | --- | --- |
-| `thread-mark-reindent-under-real-fix` | `client/converter.ts:29` | peel to `6db853c` |
-| `thread-mark-extract-rename` | `convert/format.ts:19` | peel to `0098984` |
-| `thread-mark-regex-tightened` | `client/markdown.ts:21` | **stop** at `47c10e8` |
-| `thread-mark-signature-under-layout-fix` | `client/dom.ts:19` | **stop** at `3e3da1b` |
-| `thread-mark-request-field` | `client/popup.ts:87` | **stop** at `8b2c47a` |
+| `thread-mark-reindent-under-real-fix` | `client/converter.ts:29` | peel to *serve the converter and workspaces pages* |
+| `thread-mark-extract-rename` | `convert/format.ts:19` | peel to *assemble a thread into a readable document* |
+| `thread-mark-regex-tightened` | `client/markdown.ts:21` | **stop** at *tighten URL allow-listing* |
+| `thread-mark-signature-under-layout-fix` | `client/dom.ts:19` | **stop** at *give the editor room* |
+| `thread-mark-request-field` | `client/popup.ts:87` | **stop** at *let the popup choose its header preset* |
 
 They were chosen by scanning every tracked line for one whose `git log -L`
 history has two or more commits, then reading the diffs. **The ground truth was
@@ -370,12 +373,12 @@ building an eval, you are recording what the tool already does.
 
 Three of the five are stops, deliberately. The first eight cases were seven
 peels to one stop, which quietly rewards any classifier that leans cosmetic; the
-set is now nine to four. The heuristics score 4/5 on these new cases for exactly
+set is now eight to four. The heuristics score 4/5 on these new cases for exactly
 that reason — they default to stopping — which is the imbalance being corrected,
 not a sign the heuristics improved.
 
 What the real repo offers that a fixture cannot is commits that are *both*
-things at once. `3e3da1b` re-indented one line of `converter.ts` while adding a
+things at once. *"give the editor room"* re-indented one line of `converter.ts` while adding a
 real callback eight lines above it, so the same commit must be peeled at one
 line and stopped at another. And its subject — *"give the editor room and keep
 its direction control in reach"* — argues for cosmetic in both places.

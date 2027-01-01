@@ -156,7 +156,7 @@ EOF
 commit "chore: reindent to two spaces"
 
 # --- E: a presentational class over a real feature -------------------------
-# The fixture form of the a private repo cursor case. A styling sweep adds a class
+# Taken from a real commit. A styling sweep adds a class
 # to a line that a feature commit put there. The class changes real content --
 # it is not whitespace -- so novelLines() fires and the heuristics stop.
 mkdir -p src/ui

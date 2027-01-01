@@ -45,7 +45,7 @@ of the line changed apart from spaces. These rules are fast, but they make mista
 Each answer shows its reason and a percentage. The percentage shows how much the rules agree with
 each other. It is not the probability that the answer is correct.
 
-On [13 test cases](docs/eval.md), many of them made to be difficult, the rules get 8 correct.
+On [12 test cases](docs/eval.md), many of them made to be difficult, the rules get 8 correct.
 
 ## Use an AI model (optional)
 
