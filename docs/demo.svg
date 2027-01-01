@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 488" width="800" height="488" role="img" aria-labelledby="t">
+<title id="t">git blame names a linter change. strata names the 2014 IPv6 fix below it.</title>
+<rect width="800" height="488" rx="10" fill="#111827"/>
+<circle cx="24" cy="20" r="5" fill="#475569"/><circle cx="42" cy="20" r="5" fill="#475569"/><circle cx="60" cy="20" r="5" fill="#475569"/>
+<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14">
+<text x="24.0" y="54" fill="#8fd18b" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">$</text>
+<text x="40.9" y="54" fill="#d6deeb" textLength="320.3" lengthAdjust="spacingAndGlyphs" xml:space="preserve">git blame -s -L 531,531 lib/request.js</text>
+<text x="24.0" y="75" fill="#8b98ab" textLength="396.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">d2bf34ffa 531)   const offset = host[0] === '['</text>
+<text x="24.0" y="117" fill="#8fd18b" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">$</text>
+<text x="40.9" y="117" fill="#d6deeb" textLength="278.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">git show -s --format=%s d2bf34ffa</text>
+<text x="24.0" y="138" fill="#8b98ab" textLength="303.5" lengthAdjust="spacingAndGlyphs" xml:space="preserve">build: switch to neostandard (#3538)</text>
+<text x="411.8" y="138" fill="#e0b45c" textLength="134.9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">← not the reason</text>
+<text x="24.0" y="180" fill="#8fd18b" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">$</text>
+<text x="40.9" y="180" fill="#d6deeb" textLength="244.5" lengthAdjust="spacingAndGlyphs" xml:space="preserve">strata why lib/request.js:531</text>
+<text x="40.9" y="222" fill="#d6deeb" font-weight="700" textLength="151.7" lengthAdjust="spacingAndGlyphs" xml:space="preserve">lib/request.js:531</text>
+<text x="49.3" y="264" fill="#8b98ab" textLength="42.1" lengthAdjust="spacingAndGlyphs" xml:space="preserve">531 │</text>
+<text x="116.7" y="264" fill="#d6deeb" textLength="252.9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">const offset = host[0] === '['</text>
+<text x="66.2" y="306" fill="#e0b45c" textLength="33.7" lengthAdjust="spacingAndGlyphs" xml:space="preserve">HEAD</text>
+<text x="116.7" y="306" fill="#8b98ab" textLength="404.6" lengthAdjust="spacingAndGlyphs" xml:space="preserve">○  d2bf34f  build: switch to neostandard (#3538)</text>
+<text x="125.2" y="327" fill="#8b98ab" textLength="564.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">╎ peeled · conventional-commit type rarely carries a decision (58%)</text>
+<text x="40.9" y="348" fill="#5fd7d7" textLength="84.3" lengthAdjust="spacingAndGlyphs" xml:space="preserve">BEDROCK  ●</text>
+<text x="142.0" y="348" fill="#d6deeb" font-weight="700" textLength="59.0" lengthAdjust="spacingAndGlyphs" xml:space="preserve">c99fa6a</text>
+<text x="217.9" y="348" fill="#d6deeb" font-weight="700" textLength="252.9" lengthAdjust="spacingAndGlyphs" xml:space="preserve">Fix req.host for IPv6 literals</text>
+<text x="496.1" y="348" fill="#e0b45c" textLength="101.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">← the reason</text>
+<text x="125.2" y="369" fill="#8b98ab" textLength="261.3" lengthAdjust="spacingAndGlyphs" xml:space="preserve">(author) · 2014-05-07 · 3 files</text>
+<text x="125.2" y="390" fill="#5fd7d7" textLength="67.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">semantic</text>
+<text x="201.0" y="390" fill="#8b98ab" textLength="396.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">· 1 new line of code in the traced range (100%)</text>
+<text x="125.2" y="411" fill="#8b98ab" textLength="337.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">c99fa6a19268e87b300c1775f90814a23095f199</text>
+<text x="40.9" y="453" fill="#8b98ab" textLength="261.3" lengthAdjust="spacingAndGlyphs" xml:space="preserve">peeled 1 layer to reach bedrock</text>
+</g>
+</svg>

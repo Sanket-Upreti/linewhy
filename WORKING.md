@@ -1,6 +1,6 @@
 # How strata works
 
-`README.md` is how to use it. This is how it works inside, and why it is built
+`docs/reference.md` is how to use it. This is how it works inside, and why it is built
 this way. Most of what follows is here because something surprised me while
 building it — the surprises are the parts worth writing down.
 
@@ -278,7 +278,7 @@ output contract, what a 429 does to a loop — are exactly what an SDK hides.
 
 ### The prompt
 
-Four rules, each present because of a specific failure:
+Six rules, each present because of a specific failure. The first four:
 
 1. **Judge only the traced range.** Otherwise the model classifies the commit
    rather than the line.
@@ -288,9 +288,10 @@ Four rules, each present because of a specific failure:
 4. **When unsure, answer semantic with low confidence.** Matches the
    heuristics' no-signal default and errs the same safe way.
 
-There is no rule about presentational changes, and that is a deliberate
-negative result rather than an oversight — see
-[Things that turned out to be wrong](#things-that-turned-out-to-be-wrong).
+Rule 5 says that appearance is not behaviour, and rule 6 says that a new name is
+not a new computation. Both came later, and
+[how strata is tested](docs/eval.md#the-presentational-boundary-and-what-actually-fixed-it)
+records what it took to make them work.
 
 Two worked examples follow the rules. The second is a `refactor:` that changed
 a number, included specifically to teach the model to override a misleading
@@ -467,7 +468,8 @@ changes cosmetic was written to win the cursor cases. It lost
 model started calling a pure rename *"semantic · Variable name changed, may
 affect usage"* — more cautious about every content edit, not just styling ones.
 Folding the same idea into the existing cosmetic definition instead of adding a
-competing rule scored identically.
+competing rule scored identically. (The rule did work later, once it defined
+appearance instead of listing exceptions. That is rule 5 now.)
 
 Notably that is the **same failure `qwen2.5-coder:3b` makes unprompted**, which
 suggests the boundary wants a worked example rather than more rule prose —
