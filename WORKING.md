@@ -96,8 +96,9 @@ This traces a line range backwards through history, **remapping the range as
 lines shift above it**, and stops at the commit that introduced those lines.
 Getting that for free is the reason the project is feasible at all.
 
-The surprise: **it omits merges and pure renames entirely.** Any commit that
-did not change the *content* of the traced range never appears. The fixture
+The surprise: **it omits most merges and all pure renames.** A commit that did
+not change the *content* of the traced range does not appear. A merge can still
+appear, as one does in express, which is why there is a `merge` signal. The fixture
 deliberately builds both a merge and a `git mv`, and neither ever reaches the
 classifier. Git does that part of the peeling before anything else runs, which
 narrows the classifier's job usefully — it only has to recognise noise that
