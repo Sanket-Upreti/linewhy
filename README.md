@@ -157,6 +157,28 @@ flowchart TD
 
 Jev cannot explain code, so `linewhy what` needs one of the other providers.
 
+### Get a second opinion
+
+Jev can also check the answer of the rules or of another model:
+
+```sh
+linewhy src/auth.ts:42 --check jev                     # the rules decide, Jev checks
+linewhy src/auth.ts:42 --provider claude --check jev   # Claude decides, Jev checks
+```
+
+```mermaid
+flowchart TD
+    C["One commit"] --> A["<b>First judge</b><br/>the rules, or the model you chose"]
+    C --> J["<b>Second judge</b><br/>Jev, which does not see the first answer"]
+    A --> S{"Same answer?"}
+    J --> S
+    S -->|"Yes"| Y["More reason to trust it"]
+    S -->|"No"| N["⚠ Read this commit yourself"]
+```
+
+The first judge always decides. Two judges that agree can still both be wrong, so this is a sign and
+not a proof. Any provider can be the second judge, and it receives your diffs too.
+
 ## Privacy
 
 ```mermaid

@@ -230,7 +230,11 @@ export class ModelError extends Error {
  * the environment. Returns null when nothing is configured, so callers can
  * fall back to the heuristics instead of failing.
  */
-export function resolveModelConfig(explicit?: string, fromFile?: ProviderId): ModelConfig | null {
+export function resolveModelConfig(
+  explicit?: string,
+  fromFile?: ProviderId,
+  modelName = process.env['LINEWHY_MODEL'],
+): ModelConfig | null {
   const baseUrl = (process.env['LINEWHY_BASE_URL'] ?? '').replace(/\/+$/, '');
   const requested =
     explicit ??
@@ -265,7 +269,7 @@ export function resolveModelConfig(explicit?: string, fromFile?: ProviderId): Mo
     throw new ModelError(`${preset.label} needs ${preset.envKey} in the environment`);
   }
 
-  const model = process.env['LINEWHY_MODEL'] || preset.defaultModel;
+  const model = modelName || preset.defaultModel;
   if (model === null) {
     throw new ModelError(`${preset.label} needs a model name: pass --model or set LINEWHY_MODEL`);
   }

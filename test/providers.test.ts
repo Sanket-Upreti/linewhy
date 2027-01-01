@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 
 import { makeModelClassifier } from '../src/classify-model.ts';
+import { makeCheckedClassifier } from '../src/classify-check.ts';
 import { loadConfig } from '../src/config.ts';
 import { CHANGES, readJevAnswer } from '../src/jev.ts';
 import { type ModelConfig, PROVIDERS, type ProviderId, chat, resolveModelConfig } from '../src/model.ts';
@@ -168,6 +169,36 @@ test('jev: heuristics answer when the request fails', async () => {
   const verdict = await makeModelClassifier(config('jev'), { fallback })(INPUT);
   assert.equal(verdict.source, 'model-fallback');
   assert.equal(seen.length, 1);
+});
+
+test('check: jev gives a second opinion and the first judge still decides', async () => {
+  reply = { status: 200, json: { answers: { change: { probabilities: { layout: 0.95, logic: 0.05 } } } } };
+  const decide = async () => ({ kind: 'semantic' as const, confidence: 0.6, signals: [] });
+  const verdict = await makeCheckedClassifier({
+    decide,
+    check: makeModelClassifier(config('jev')),
+    by: 'Jev',
+  })(INPUT);
+  assert.equal(verdict.kind, 'semantic');
+  assert.deepEqual(verdict.check, { by: 'Jev', kind: 'cosmetic', confidence: 0.95, detail: 'only the layout changed' });
+});
+
+test('check: a check that fails is reported, and does not lose the answer', async () => {
+  reply = { status: 401, json: {} };
+  const decide = async () => ({ kind: 'cosmetic' as const, confidence: 1, signals: [] });
+  const verdict = await makeCheckedClassifier({
+    decide,
+    check: makeModelClassifier(config('jev')),
+    by: 'Jev',
+  })(INPUT);
+  assert.equal(verdict.kind, 'cosmetic');
+  assert.match((verdict.check as { error: string }).error, /401/);
+});
+
+test('check: the model name of the first provider is not sent to the second', () => {
+  process.env['LINEWHY_MODEL'] = 'some-chat-model';
+  process.env['TYPESAFE_API_KEY'] = 'k';
+  assert.equal(resolveModelConfig('jev', undefined, '')?.model, 'jev-latest');
 });
 
 test('jev: cannot be used to explain code', async () => {

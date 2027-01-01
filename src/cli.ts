@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { heuristicClassifier } from './classify.ts';
+import { makeCheckedClassifier } from './classify-check.ts';
 import { makeModelClassifier } from './classify-model.ts';
 import { DEFAULT_LOG_PATH, makeShadowClassifier } from './classify-shadow.ts';
 import { configPath, loadConfig, unusedKey } from './config.ts';
@@ -44,6 +45,8 @@ options
       --provider <id>     groq, cerebras, gemini, openrouter, openai, claude,
                           mistral, deepseek, xai, jev, ollama, custom, mock
       --model <id>        model name, overriding the provider default
+      --check <id>        ask a second provider about each commit, and show
+                          where it disagrees; 'jev' is made for this
       --log <path>        append shadow disagreements to this file
                           (default with --classifier shadow:
                           ${DEFAULT_LOG_PATH})
@@ -91,6 +94,7 @@ type Args = {
   depth: number;
   classifier: ClassifierName;
   provider: string | undefined;
+  check: string | undefined;
   model: string | undefined;
   /** undefined when neither --log nor --no-log was given. */
   logPath: string | null | undefined;
@@ -109,6 +113,7 @@ function parseArgs(argv: string[]): Args {
     depth: DEFAULT_MAX_DEPTH,
     classifier: 'auto',
     provider: undefined,
+    check: undefined,
     model: undefined,
     logPath: undefined,
     json: false,
@@ -140,6 +145,8 @@ function parseArgs(argv: string[]): Args {
       args.logPath = takeValue(arg, argv[++i]);
     } else if (arg === '--provider') {
       args.provider = takeValue(arg, argv[++i]);
+    } else if (arg === '--check') {
+      args.check = takeValue(arg, argv[++i]);
     } else if (arg === '--model') {
       args.model = takeValue(arg, argv[++i]);
     } else if (arg === '--classifier') {
@@ -206,7 +213,7 @@ function chooseClassifier(args: Args, repo: string, config: Config): ChosenClass
 
   const requested = config.modelRequested || args.provider !== undefined || args.model !== undefined;
   if (args.classifier === 'auto' && !requested) {
-    const key = unusedKey();
+    const key = args.check === undefined ? unusedKey() : undefined;
     return {
       classify: heuristicClassifier,
       label:
@@ -252,6 +259,27 @@ function chooseClassifier(args: Args, repo: string, config: Config): ChosenClass
       repo,
     }),
     label: `shadow (${where})`,
+  };
+}
+
+/** Wrap the chosen classifier in a second opinion, when one was asked for. */
+function addCheck(chosen: ChosenClassifier, provider: string | undefined): ChosenClassifier {
+  if (provider === undefined) return chosen;
+
+  // '' because LINEWHY_MODEL and --model name a model of the first provider.
+  const cfg = resolveModelConfig(provider, undefined, '');
+  if (cfg === null) return chosen;
+  reportRetriesToStderr();
+
+  return {
+    // No fallback: heuristics standing in for the check would be reported as
+    // the opinion of a model that never answered.
+    classify: makeCheckedClassifier({
+      decide: chosen.classify,
+      check: makeModelClassifier(cfg),
+      by: cfg.provider.label,
+    }),
+    label: chosen.label,
   };
 }
 
@@ -329,7 +357,8 @@ async function main(config: Config): Promise<number> {
 
   if (args.command === 'what') return runWhat(args, config, root, file, start);
 
-  const chosen = chooseClassifier(args, root, config);
+  args.check ??= process.env['LINEWHY_CHECK'] || undefined;
+  const chosen = addCheck(chooseClassifier(args, root, config), args.check);
   const target: Target = { file, start, end: Math.min(end, lineCount) };
   const result = await descend(target, {
     root,

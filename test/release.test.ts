@@ -118,6 +118,13 @@ test('cli: a default run writes nothing into the repository', () => {
   assert.equal(existsSync(join(repo, '.linewhy')), false);
 });
 
+test('cli: --check shows where a second judge disagrees', () => {
+  const out = linewhy(['café.js:1', '--check', 'mock'], { LINEWHY_MOCK: 'always-semantic' });
+  assert.match(out, /Mock disagrees and would stop here \(99%\)/);
+  assert.match(out, /check: Mock agrees on 1 of 2 commits/);
+  assert.match(out, /classifier: heuristic/);
+});
+
 test('cli: --classifier shadow still records disagreements', () => {
   linewhy(['why', 'café.js:1', '--provider', 'mock', '--classifier', 'shadow'], {
     LINEWHY_MOCK: 'always-semantic',

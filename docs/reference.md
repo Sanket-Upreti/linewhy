@@ -98,6 +98,8 @@ options
       --provider <id>     groq, cerebras, gemini, openrouter, openai, claude,
                           mistral, deepseek, xai, jev, ollama, custom, mock
       --model <id>        model name, overriding the provider default
+      --check <id>        ask a second provider about each commit, and show
+                          where it disagrees; 'jev' is made for this
       --log <path>        append shadow disagreements to this file
                           (default with --classifier shadow:
                           .linewhy/disagreements.jsonl)
@@ -342,6 +344,26 @@ would give a number with no reason.
 The 70% comes from the Jev documentation as a starting point. It has not been
 tuned on the eval. To measure it, run
 `LINEWHY_PROVIDER=jev npm run eval -- --classifier model` with your key.
+
+### A second opinion
+
+`src/classify-check.ts`. `--check <provider>`, or `LINEWHY_CHECK` in the config
+file, asks a second provider about each commit that the first judge looked at.
+They see the same evidence, and the second one is not told the first answer.
+
+The first judge still decides. A disagreement is printed below the commit:
+
+```
+  ⚠ Jev disagrees and would look further back (91%) · only a name changed
+```
+
+The last lines count the agreement. If the second provider does not answer, that
+is printed too, because a check that did not run must not look like one that
+passed. `--model` names a model of the first provider; the second one always uses
+its default. With `--json`, the result is in `.layers[].verdict.check`.
+
+Nobody has measured yet how often the second opinion is right when the two
+disagree, so do not read it as a correction.
 
 ### Why raw `fetch` and not an SDK
 

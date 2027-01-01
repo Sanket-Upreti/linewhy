@@ -129,6 +129,14 @@ export function renderDescent(raw: Descent, meta?: RenderMeta): string {
         `${gutter}${brass('⚠')} ${dim(`heuristics said ${other.kind} (${pct(other.confidence)}) · ${other.detail}`)}`,
       );
     }
+
+    const check = layer.verdict.check;
+    if (check && 'kind' in check && check.kind !== layer.verdict.kind) {
+      const advice = check.kind === 'semantic' ? 'would stop here' : 'would look further back';
+      out.push(
+        `${gutter}${brass('⚠')} ${dim(`${check.by} disagrees and ${advice} (${pct(check.confidence)}) · ${check.detail}`)}`,
+      );
+    }
   }
 
   out.push('');
@@ -145,6 +153,21 @@ export function renderDescent(raw: Descent, meta?: RenderMeta): string {
     'depth-cap': `hit the depth cap after ${d.layers.length} layers · nothing semantic found, try --depth`,
   };
   out.push(`  ${dim(tail[d.stoppedBecause])}`);
+
+  const checks = d.layers.flatMap((l) => (l.verdict.check ? [{ ...l.verdict.check, was: l.verdict.kind }] : []));
+  if (checks.length > 0) {
+    const by = (checks[0] as { by: string }).by;
+    const failed = checks.flatMap((c) => ('error' in c ? [c.error] : []));
+    const agreed = checks.filter((c) => 'kind' in c && c.kind === c.was).length;
+    const commits = `${checks.length} commit${checks.length === 1 ? '' : 's'}`;
+    out.push(
+      `  ${dim(
+        failed.length > 0
+          ? `check: ${by} could not check ${failed.length} of ${commits}: ${failed[0]}`
+          : `check: ${by} agrees on ${agreed} of ${commits}`,
+      )}`,
+    );
+  }
 
   if (meta) {
     const timed = d.layers.filter((l) => l.verdict.ms !== undefined);

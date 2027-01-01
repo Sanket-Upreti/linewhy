@@ -66,6 +66,10 @@ export type Verdict = {
   attempts?: number;
   /** Set in shadow mode when the two classifiers reached different verdicts. */
   disagreedWith?: { kind: 'cosmetic' | 'semantic'; confidence: number; detail: string };
+  /** Set with --check: what the second judge said, or why it could not answer. */
+  check?:
+    | { by: string; kind: 'cosmetic' | 'semantic'; confidence: number; detail: string }
+    | { by: string; error: string };
 };
 
 export type ClassifyInput = {
