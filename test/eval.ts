@@ -18,7 +18,8 @@
 
 import { readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
+
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -31,6 +32,10 @@ import { resolveModelConfig } from '../src/model.ts';
 import type { Classifier, Layer } from '../src/types.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
+
+/** Git Bash on Windows maps /tmp to the user's temp folder. Node does not. */
+const DEFAULT_FIXTURE =
+  process.platform === 'win32' ? join(tmpdir(), 'strata-fixture') : '/tmp/strata-fixture';
 
 type Case = {
   id: string;
@@ -50,7 +55,10 @@ type Outcome = {
 };
 
 function expand(path: string, fixture: string): string {
-  return path.replace('$FIXTURE', fixture).replace('$HOME', homedir());
+  return path
+    .replace('$FIXTURE', fixture)
+    .replace('$THREAD_MARK', process.env['STRATA_THREAD_MARK'] ?? join(HERE, '../../thread-mark'))
+    .replace('$HOME', homedir());
 }
 
 function matches(layer: Layer, expect: Case['expect']): boolean {
@@ -131,7 +139,7 @@ function buildClassifier(name: string): Classifier {
  * Width of the id column, set once from the loaded cases.
  *
  * It was a hardcoded 30, which was fine until a case id was longer than that
- * and the commit ran straight into it: `slackctx-request-field8b2c47a`. The
+ * and the commit ran straight into it: `thread-mark-request-field8b2c47a`. The
  * continuation lines below indent to match, so they are all derived from this.
  */
 let idWidth = 30;
@@ -241,7 +249,7 @@ async function main(): Promise<number> {
     return i === -1 ? undefined : argv[i + 1];
   };
 
-  const fixture = read('--fixture') ?? process.env['STRATA_FIXTURE'] ?? '/tmp/strata-fixture';
+  const fixture = read('--fixture') ?? process.env['STRATA_FIXTURE'] ?? DEFAULT_FIXTURE;
   const runs = Math.max(1, Number(read('--runs') ?? 1));
   const names = (read('--classifier') ?? 'heuristic').split(',').map((s) => s.trim());
   const provider = read('--provider');

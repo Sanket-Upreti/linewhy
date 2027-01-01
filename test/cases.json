@@ -71,11 +71,11 @@
       "expect": {
         "subjectContains": "Add list filter"
       },
-      "why": "Real repo, no conventional prefixes. 'Apply review fixes' only added cursor-pointer to a class string, but it is a new line the heuristics have not seen, so they stop there at 100% confidence. It changed 24 files -- one short of the bulk threshold. The select this styles was created two commits down."
+      "why": "Real repo, no conventional prefixes. The top commit only added cursor-pointer to a class string, but it is a new line the heuristics have not seen, so they stop there at 100% confidence. It changed 24 files -- one short of the bulk threshold. The select this styles was created two commits down."
     },
     {
-      "id": "slackctx-reindent-under-real-fix",
-      "repo": "$HOME/code/slackctx",
+      "id": "thread-mark-reindent-under-real-fix",
+      "repo": "$THREAD_MARK",
       "target": "src/client/converter.ts:29",
       "expect": {
         "sha": "6db853c"
@@ -83,8 +83,8 @@
       "why": "Real repo. 3e3da1b re-indented this line by two spaces when it wrapped the array in a wider wireTabs() call -- and in the same file, in the same commit, it added a real onSelect callback. So the commit is genuinely semantic a few lines up and cosmetic here, which is exactly what rule 1 asks for and what a subject-reading classifier gets wrong."
     },
     {
-      "id": "slackctx-extract-rename",
-      "repo": "$HOME/code/slackctx",
+      "id": "thread-mark-extract-rename",
+      "repo": "$THREAD_MARK",
       "target": "src/convert/format.ts:19",
       "expect": {
         "sha": "0098984"
@@ -92,8 +92,8 @@
       "why": "Real repo, and the rename case without a fixture's tidiness. 8013c81 extracted the sort-and-filter into prepareThread() and this line went from decorated[0].tsMs to prepared[0].tsMs. prepare.ts is a verbatim move of the old inline logic, so the value is unchanged and only the name differs -- but the same commit rewrote most of the file around it."
     },
     {
-      "id": "slackctx-regex-tightened",
-      "repo": "$HOME/code/slackctx",
+      "id": "thread-mark-regex-tightened",
+      "repo": "$THREAD_MARK",
       "target": "src/client/markdown.ts:21",
       "expect": {
         "sha": "47c10e8"
@@ -101,8 +101,8 @@
       "why": "A STOP case, and a small one: the URL allow-list gained (?!/) so that //evil.test stops matching the same-origin branch. Five characters decide what a link can point at. The same hunk adds three comment-only lines, so most of what the model sees is prose -- a classifier that weighs the volume of cosmetic change peels straight past a security fix."
     },
     {
-      "id": "slackctx-signature-under-layout-fix",
-      "repo": "$HOME/code/slackctx",
+      "id": "thread-mark-signature-under-layout-fix",
+      "repo": "$THREAD_MARK",
       "target": "src/client/dom.ts:19",
       "expect": {
         "sha": "3e3da1b"
@@ -110,8 +110,8 @@
       "why": "A STOP case whose subject argues for the opposite. 'give the editor room and keep its direction control in reach' sounds purely presentational, and rule 5 now tells the model presentation is cosmetic -- but what this commit did to this line is add a parameter to an exported function. The guard against rule 5 being read too broadly."
     },
     {
-      "id": "slackctx-request-field",
-      "repo": "$HOME/code/slackctx",
+      "id": "thread-mark-request-field",
+      "repo": "$THREAD_MARK",
       "target": "src/client/popup.ts:87",
       "expect": {
         "sha": "8b2c47a"
