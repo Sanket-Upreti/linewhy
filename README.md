@@ -132,9 +132,8 @@ You can use Groq, Cerebras, Google AI Studio, OpenRouter or Ollama. The
 ## Privacy
 
 ```mermaid
-flowchart LR
+flowchart TD
     subgraph pc["Your computer"]
-        direction LR
         G[("git history")] --> S["linewhy"]
         S --> R["Answer in your terminal"]
         S <-.->|"optional"| O["Ollama<br/>a local AI model"]
