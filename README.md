@@ -16,7 +16,6 @@ You need [Node.js](https://nodejs.org) 22 or newer, and git 2.30 or newer.
 
 ```sh
 npm install -g https://github.com/Sanket-Upreti/strata/releases/latest/download/strata.tgz
-
 ```
 
 ## Use it
