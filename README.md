@@ -1,19 +1,19 @@
-# strata
+# linewhy
 
-**`git blame` names the last commit that touched a line. strata finds the commit that decided it.**
+**`git blame` names the last commit that touched a line. linewhy finds the commit that decided it.**
 
-![git blame names a linter change. strata names the 2014 IPv6 fix below it.](docs/demo.svg)
+![git blame names a linter change. linewhy names the 2014 IPv6 fix below it.](docs/demo.svg)
 
 ## What is it?
 
-strata is a command-line tool for developers. It answers one question: **why is this line of code
+linewhy is a command-line tool for developers. It answers one question: **why is this line of code
 here?**
 
 You find a strange line and want to know the reason before you change it. `git blame` gives you the
 last commit that touched the line, but that commit is often only a formatter, a linter or a bot. The
 real reason is in an older commit.
 
-strata goes back through the history of that line. It goes past the commits that changed only how
+linewhy goes back through the history of that line. It goes past the commits that changed only how
 the line looks, and stops at the one that changed what it means.
 
 The image above shows a real line from [express](https://github.com/expressjs/express):
@@ -24,7 +24,7 @@ flowchart TD
     A -->|"only the style changed, go past it"| B["<b>2014: Fix req.host for IPv6 literals</b><br/>The reason that the line exists"]
     B -.-> C["Older commits<br/>Not needed"]
     X(["git blame stops here"]) -.- A
-    Y(["strata stops here"]) -.- B
+    Y(["linewhy stops here"]) -.- B
 ```
 
 **Use it when** you fix a bug in old code, review a change, or start work on a project that you do
@@ -35,7 +35,7 @@ not know.
 You need [Node.js](https://nodejs.org) 22 or newer, and git 2.30 or newer.
 
 ```sh
-npm install -g https://github.com/Sanket-Upreti/strata/releases/latest/download/strata.tgz
+npm install -g https://github.com/Sanket-Upreti/linewhy/releases/latest/download/linewhy.tgz
 ```
 
 ## Use it
@@ -43,21 +43,21 @@ npm install -g https://github.com/Sanket-Upreti/strata/releases/latest/download/
 Go to any git repository, then give a file and a line:
 
 ```sh
-strata why src/auth.ts:42        # one line
-strata why src/auth.ts:42-50     # a range
-strata why src/auth.ts:42 --json # for scripts
+linewhy src/auth.ts:42        # one line
+linewhy src/auth.ts:42-50     # a range
+linewhy src/auth.ts:42 --json # for scripts
 ```
 
-Strata reads the last **committed** version, so the line number must match that version.
+Linewhy reads the last **committed** version, so the line number must match that version.
 
-Read the result from top to bottom. `○` is a commit that strata went past, with the reason.
+Read the result from top to bottom. `○` is a commit that linewhy went past, with the reason.
 `●  BEDROCK` is the answer.
 
 ## How it works
 
 ```mermaid
 flowchart TD
-    A["You run: strata why file:line"] --> B["git lists the commits<br/>that changed this line"]
+    A["You run: linewhy file:line"] --> B["git lists the commits<br/>that changed this line"]
     B --> C["Look at the newest commit"]
     C --> D{"Did it change what<br/>the line means?"}
     D -->|"Yes"| E["BEDROCK<br/>Show this commit as the answer"]
@@ -68,11 +68,11 @@ flowchart TD
     G -->|"No"| I["Show the oldest commit<br/>The history ends here"]
 ```
 
-strata looks at up to 12 commits for a line. Use `--depth` to change this.
+linewhy looks at up to 12 commits for a line. Use `--depth` to change this.
 
 ### How it judges a commit
 
-strata looks for signs on both sides. Each sign has a strength, and the stronger side wins.
+linewhy looks for signs on both sides. Each sign has a strength, and the stronger side wins.
 
 ```mermaid
 flowchart TD
@@ -84,16 +84,25 @@ flowchart TD
     S -->|"meaning, or equal"| Q["Stop<br/>This is the answer"]
 ```
 
-If the two sides are equal, strata stops. It is better to show a commit that may be wrong than to go
+If the two sides are equal, linewhy stops. It is better to show a commit that may be wrong than to go
 past the correct one. The [reference](docs/reference.md#the-heuristic-classifier) lists every sign
 and its strength.
 
+## Other ways to do this
+
+- **git** can also skip commits, with
+  [`--ignore-revs-file`](https://git-scm.com/docs/git-blame).
+  Someone must first list those commits by hand. linewhy needs no list.
+- **[whyblame](https://pypi.org/project/whyblame/)** (Python) and **why-cli** (Rust) have the same
+  goal and more features, such as links to pull requests. linewhy is smaller and installs
+  with npm. It compares text, so it works the same way for every programming language.
+
 ## What it can get wrong
 
-With no setup, strata uses rules: the commit message, the size of the commit, and whether the text
+With no setup, linewhy uses rules: the commit message, the size of the commit, and whether the text
 of the line changed apart from spaces. These rules are fast, but they make mistakes:
 
-- A commit that only renames a variable looks like a real change, so strata can stop too early.
+- A commit that only renames a variable looks like a real change, so linewhy can stop too early.
 - Vague commit messages give it less to work with.
 
 Each answer shows its reason and a percentage. The percentage shows how much the rules agree with
@@ -107,14 +116,14 @@ A model can understand changes that the rules cannot. On the first 8 test cases,
 correct and the best models got 7.
 
 ```sh
-strata why src/auth.ts:42 --provider ollama   # runs on your computer
-strata why src/auth.ts:42 --provider groq     # needs GROQ_API_KEY
+linewhy src/auth.ts:42 --provider ollama   # runs on your computer
+linewhy src/auth.ts:42 --provider groq     # needs GROQ_API_KEY
 ```
 
 A model also gives you a second command, which explains the function around a line:
 
 ```sh
-strata what src/auth.ts:42 --provider groq
+linewhy what src/auth.ts:42 --provider groq
 ```
 
 You can use Groq, Cerebras, Google AI Studio, OpenRouter or Ollama. The
@@ -126,20 +135,20 @@ You can use Groq, Cerebras, Google AI Studio, OpenRouter or Ollama. The
 flowchart LR
     subgraph pc["Your computer"]
         direction LR
-        G[("git history")] --> S["strata"]
+        G[("git history")] --> S["linewhy"]
         S --> R["Answer in your terminal"]
         S <-.->|"optional"| O["Ollama<br/>a local AI model"]
     end
     S <-.->|"only if you choose<br/>an online provider"| P["Online AI provider"]
 ```
 
-- **By default, nothing leaves your computer.** `strata why` runs only git and its own rules.
+- **By default, nothing leaves your computer.** linewhy runs only git and its own rules.
 
-- **Strata does not use a key only because it finds one.** If `GROQ_API_KEY` is set for another
-  tool, strata tells you, but does not use it until you choose a provider.
-- **If you choose an online provider, it receives your code.** `why` sends commit messages, authors
-  and diffs. `what` sends the function. Strata does not remove secrets from them.
-- Strata does not collect usage data, and does not change your repository.
+- **Linewhy does not use a key only because it finds one.** If `GROQ_API_KEY` is set for another
+  tool, linewhy tells you, but does not use it until you choose a provider.
+- **If you choose an online provider, it receives your code.** It gets commit messages, authors
+  and diffs, or the function if you use `linewhy what`. Linewhy does not remove secrets from them.
+- Linewhy does not collect usage data, and does not change your repository.
 
 ## Learn more
 
@@ -149,8 +158,8 @@ flowchart LR
 - [Contributing](CONTRIBUTING.md): how to run it from source
 
 **Found a wrong answer?** In a public repository, please
-[open an issue](https://github.com/Sanket-Upreti/strata/issues) with the file, the line and the
-commit you expected. Those cases are the best way to improve strata.
+[open an issue](https://github.com/Sanket-Upreti/linewhy/issues) with the file, the line and the
+commit you expected. Those cases are the best way to improve linewhy.
 
 ## License
 

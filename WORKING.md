@@ -1,4 +1,4 @@
-# How strata works
+# How linewhy works
 
 `docs/reference.md` is how to use it. This is how it works inside, and why it is built
 this way. Most of what follows is here because something surprised me while
@@ -25,7 +25,7 @@ question you have. The question is "why does this line say what it says", and
 the last toucher is usually a formatter, a rename, a lint sweep, or a bulk
 refactor that rewrote the text without meaning anything by it.
 
-strata walks *down* from the surface, discarding commits that changed how the
+linewhy walks *down* from the surface, discarding commits that changed how the
 line looks, and stops at the first one that changed what it means. That commit
 is **bedrock**.
 
@@ -291,7 +291,7 @@ Six rules, each present because of a specific failure. The first four:
 
 Rule 5 says that appearance is not behaviour, and rule 6 says that a new name is
 not a new computation. Both came later, and
-[how strata is tested](docs/eval.md#the-presentational-boundary-and-what-actually-fixed-it)
+[how linewhy is tested](docs/eval.md#the-presentational-boundary-and-what-actually-fixed-it)
 records what it took to make them work.
 
 Two worked examples follow the rules. The second is a `refactor:` that changed
@@ -328,7 +328,7 @@ identical from outside — no output, just a process sitting there. It is now
 observable in two places:
 
 ```
-strata: Groq rate-limited — waiting 8.0s, then attempt 2/3
+linewhy: Groq rate-limited — waiting 8.0s, then attempt 2/3
 ```
 
 on stderr (never stdout, so `--json` stays clean), and a total in the footer:
@@ -387,7 +387,7 @@ the one being asked**, and agreeing with them felt like evidence.
 ## Shadow mode
 
 `src/classify-shadow.ts`. Runs both classifiers, answers with one, and appends
-every disagreement to `.strata/disagreements.jsonl`.
+every disagreement to `.linewhy/disagreements.jsonl`.
 
 That log is the actual product of shadow mode. The two classifiers agree on
 easy commits and part company exactly where judgement is doing work, so
@@ -402,7 +402,7 @@ the model is rate-limited, and racing them would spend quota to save nothing.
 ## The eval, and how to not fool yourself
 
 `test/eval.ts` scores classifiers against `test/cases.json`, over a fixture
-repo built by `test/make-fixture.sh` whose history has known strata. Without
+repo built by `test/make-fixture.sh` whose history has known layers. Without
 this, prompt work is indistinguishable from superstition.
 
 Three things about it are load-bearing, and each exists because the eval

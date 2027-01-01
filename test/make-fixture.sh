@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Builds a throwaway repo whose history has known strata, so the descent can be
+# Builds a throwaway repo whose history has known layers, so the descent can be
 # wrong in a way you notice. This is the eval set: every target below has a
 # written-down correct answer in test/cases.json.
 #
-#   ./test/make-fixture.sh /tmp/strata-fixture
+#   ./test/make-fixture.sh /tmp/linewhy-fixture
 #   node test/eval.ts
 #
 # Seven scenarios, chosen so they do not all fail or pass together:
@@ -32,7 +32,7 @@
 
 set -euo pipefail
 
-DEST="${1:-/tmp/strata-fixture}"
+DEST="${1:-/tmp/linewhy-fixture}"
 rm -rf "$DEST"
 mkdir -p "$DEST"
 cd "$DEST"

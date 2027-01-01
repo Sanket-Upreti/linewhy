@@ -32,6 +32,6 @@ jobs:
         shell: bash
         run: |
           npm pack
-          npm install -g ./strata-blame-*.tgz
-          strata --version
-          strata why src/git.ts:1
+          npm install -g ./linewhy-*.tgz
+          linewhy --version
+          linewhy src/git.ts:1

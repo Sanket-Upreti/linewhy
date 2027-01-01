@@ -21,7 +21,7 @@ export type ProviderPreset = {
 };
 
 /**
- * Model ids drift faster than anything else here. Override with STRATA_MODEL
+ * Model ids drift faster than anything else here. Override with LINEWHY_MODEL
  * rather than editing this table, and check the provider's model list if a
  * request comes back 404.
  */
@@ -114,12 +114,12 @@ export class ModelError extends Error {
 /**
  * Work out which provider to talk to.
  *
- * Explicit `--provider` wins, then STRATA_PROVIDER, then whichever key is in
+ * Explicit `--provider` wins, then LINEWHY_PROVIDER, then whichever key is in
  * the environment. Returns null when nothing is configured, so callers can
  * fall back to the heuristics instead of failing.
  */
 export function resolveModelConfig(explicit?: string): ModelConfig | null {
-  const requested = explicit ?? process.env['STRATA_PROVIDER'];
+  const requested = explicit ?? process.env['LINEWHY_PROVIDER'];
 
   let preset: ProviderPreset | undefined;
   if (requested !== undefined && requested !== '') {
@@ -145,10 +145,10 @@ export function resolveModelConfig(explicit?: string): ModelConfig | null {
 
   return {
     provider: preset,
-    model: process.env['STRATA_MODEL'] ?? preset.defaultModel,
+    model: process.env['LINEWHY_MODEL'] ?? preset.defaultModel,
     apiKey: apiKey === '' ? null : apiKey,
-    timeoutMs: Number(process.env['STRATA_TIMEOUT_MS'] ?? 30_000),
-    maxAttempts: Number(process.env['STRATA_MAX_ATTEMPTS'] ?? 3),
+    timeoutMs: Number(process.env['LINEWHY_TIMEOUT_MS'] ?? 30_000),
+    maxAttempts: Number(process.env['LINEWHY_MAX_ATTEMPTS'] ?? 3),
   };
 }
 
@@ -216,8 +216,8 @@ export function reportRetriesToStderr(): void {
     const secs = (info.waitMs / 1000).toFixed(1);
     process.stderr.write(
       info.kind === 'pace'
-        ? `strata: ${info.reason} — pausing ${secs}s for refill\n`
-        : `strata: ${info.reason} — waiting ${secs}s, then attempt ${info.attempt + 1}/${info.maxAttempts}\n`,
+        ? `linewhy: ${info.reason} — pausing ${secs}s for refill\n`
+        : `linewhy: ${info.reason} — waiting ${secs}s, then attempt ${info.attempt + 1}/${info.maxAttempts}\n`,
     );
   });
 }
@@ -549,14 +549,14 @@ export async function chat(req: ChatRequest, cfg: ModelConfig): Promise<ChatResu
  * It answers from the same evidence the real prompt carries, so the pipeline,
  * the parser and the eval harness can all be exercised without a key.
  *
- * STRATA_MOCK selects the failure being rehearsed:
+ * LINEWHY_MOCK selects the failure being rehearsed:
  *   normal           plausible verdicts from the same evidence
  *   malformed        prose instead of JSON, to check the repair path repairs
  *   always-cosmetic  never stops, to check the depth cap holds
  *   always-semantic  stops immediately, to check shadow disagreements record
  */
 async function mockChat(req: ChatRequest): Promise<ChatResult> {
-  const mode = process.env['STRATA_MOCK'] ?? 'normal';
+  const mode = process.env['LINEWHY_MOCK'] ?? 'normal';
   await sleep(5);
 
   const fixed = (kind: 'cosmetic' | 'semantic'): ChatResult => ({

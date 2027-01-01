@@ -174,7 +174,7 @@ export function renderDescent(raw: Descent, meta?: RenderMeta): string {
 }
 
 /**
- * `strata what` output.
+ * `linewhy what` output.
  *
  * Sections rather than a paragraph, because the question being answered has
  * parts -- receives, does, returns -- and a wall of prose is what the reader

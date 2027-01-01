@@ -1,7 +1,7 @@
 /**
  * What a stranger's computer does that the author's does not.
  *
- * Each case is a bug that existed when strata ran on only one machine: git
+ * Each case is a bug that existed when linewhy ran on only one machine: git
  * settings that change the output being parsed, file names outside ASCII, text
  * from a repository that acts on the terminal, and a key that was exported for
  * some other tool.
@@ -30,9 +30,9 @@ function commit(file: string, text: string, subject: string): void {
 }
 
 /** Run the real CLI with no config file and only the keys the test sets. */
-function strata(args: string[], env: Record<string, string> = {}): string {
+function linewhy(args: string[], env: Record<string, string> = {}): string {
   const clean = Object.fromEntries(
-    Object.entries(process.env).filter(([name]) => !/_API_KEY$|^STRATA_/.test(name)),
+    Object.entries(process.env).filter(([name]) => !/_API_KEY$|^LINEWHY_/.test(name)),
   );
   return execFileSync(process.execPath, [CLI, ...args], {
     cwd: repo,
@@ -42,7 +42,7 @@ function strata(args: string[], env: Record<string, string> = {}): string {
 }
 
 before(() => {
-  repo = mkdtempSync(join(tmpdir(), 'strata-test-'));
+  repo = mkdtempSync(join(tmpdir(), 'linewhy-test-'));
   git('init', '-q');
   git('config', 'user.name', 'Test');
   git('config', 'user.email', 'test@example.com');
@@ -95,38 +95,46 @@ test('printable: escape sequences and bidi overrides go, tabs and text stay', ()
 });
 
 test('cli: a commit subject cannot send an escape sequence to the terminal', () => {
-  const out = strata(['why', 'café.js:1']);
+  const out = linewhy(['why', 'café.js:1']);
   assert.match(out, /Indent \[31mthe list/);
   assert.ok(!out.includes('\x1b'));
 });
 
+test('cli: the word why is optional', () => {
+  assert.equal(linewhy(['café.js:1']), linewhy(['why', 'café.js:1']));
+});
+
+test('cli: a word that is not a target is a usage error', () => {
+  assert.throws(() => linewhy(['hello']), /'hello' is not a <file>:<line> target/);
+});
+
 test('cli: a key exported for another tool does not turn a model on', () => {
-  const out = strata(['why', 'café.js:1'], { GROQ_API_KEY: 'not-a-real-key' });
+  const out = linewhy(['why', 'café.js:1'], { GROQ_API_KEY: 'not-a-real-key' });
   assert.match(out, /heuristic \(GROQ_API_KEY is set but was not used/);
 });
 
 test('cli: a default run writes nothing into the repository', () => {
-  strata(['why', 'café.js:1', '--provider', 'mock'], { STRATA_MOCK: 'always-semantic' });
-  assert.equal(existsSync(join(repo, '.strata')), false);
+  linewhy(['why', 'café.js:1', '--provider', 'mock'], { LINEWHY_MOCK: 'always-semantic' });
+  assert.equal(existsSync(join(repo, '.linewhy')), false);
 });
 
 test('cli: --classifier shadow still records disagreements', () => {
-  strata(['why', 'café.js:1', '--provider', 'mock', '--classifier', 'shadow'], {
-    STRATA_MOCK: 'always-semantic',
+  linewhy(['why', 'café.js:1', '--provider', 'mock', '--classifier', 'shadow'], {
+    LINEWHY_MOCK: 'always-semantic',
   });
-  assert.equal(existsSync(join(repo, '.strata', 'disagreements.jsonl')), true);
+  assert.equal(existsSync(join(repo, '.linewhy', 'disagreements.jsonl')), true);
 });
 
 test('config: a key in the config file requests a model, one in the environment does not', () => {
   const file = join(repo, 'config.env');
-  writeFileSync(file, 'GROQ_API_KEY=from-file\nSTRATA_MODEL=some-model\n');
+  writeFileSync(file, 'GROQ_API_KEY=from-file\nLINEWHY_MODEL=some-model\n');
 
   const env: Record<string, string | undefined> = { GEMINI_API_KEY: 'x' };
   assert.equal(loadConfig([], env).modelRequested, false);
   assert.equal(unusedKey(env), 'GEMINI_API_KEY');
 
   assert.equal(loadConfig([file], env).modelRequested, true);
-  assert.equal(env['STRATA_MODEL'], 'some-model');
+  assert.equal(env['LINEWHY_MODEL'], 'some-model');
 });
 
 test('config: the environment wins over the file', () => {

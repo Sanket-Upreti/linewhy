@@ -5,16 +5,18 @@
 You need Node.js 22.18 or newer, because the source is TypeScript that Node runs directly.
 
 ```sh
-git clone https://github.com/Sanket-Upreti/strata.git
-cd strata
+git clone https://github.com/Sanket-Upreti/linewhy.git
+cd linewhy
 npm install
-node src/cli.ts why src/cli.ts:1
+node src/cli.ts src/cli.ts:1
 ```
 
-`npm install` also builds `dist/`, which is what an installed strata runs. Node does not run
+`npm install` also builds `dist/`, which is what an installed linewhy runs. Node does not run
 TypeScript from inside `node_modules`.
 
-On macOS and Linux, `./install.sh` puts a `strata` command on your PATH that runs this clone.
+On macOS and Linux, `./install.sh` puts a `linewhy` command on your PATH that runs this clone.
+
+The project was first called strata, so older commits use that name.
 
 ## Before you send a change
 
@@ -26,14 +28,14 @@ npm run fixture && npm run eval    # only if you changed how commits are judged
 
 The rules are expected to get 4 of the 7 fixture cases, so `npm run eval` exits with an error code
 even when nothing is broken. Compare the score before and after your change. See
-[how strata is tested](docs/eval.md).
+[how linewhy is tested](docs/eval.md).
 
-The most useful contribution is a line in a public repository where strata gives the wrong commit.
+The most useful contribution is a line in a public repository where linewhy gives the wrong commit.
 
 ## Project layout
 
 ```
-strata/
+linewhy/
 ├── mise.toml               node 26.7.0
 ├── tsconfig.json           strict + erasableSyntaxOnly (Node must be able to run it)
 ├── .env.example            provider keys
@@ -53,7 +55,7 @@ strata/
 │   ├── render.ts           terminal output
 │   └── types.ts            shared shapes, including the `Classifier` contract
 └── test/
-    ├── make-fixture.sh     builds a repo with known strata
+    ├── make-fixture.sh     builds a repo with known layers
     ├── cases.json          ground truth
     ├── parse.test.ts       parsers of git, provider and model output
     ├── scope.test.ts       block detection and explanation parsing

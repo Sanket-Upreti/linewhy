@@ -1,7 +1,7 @@
 /**
  * Find the block of code a line belongs to.
  *
- * `strata what` needs to show a model the enclosing function rather than a
+ * `linewhy what` needs to show a model the enclosing function rather than a
  * diff hunk, because the complaint that prompted it -- "tell me what this
  * function receives and returns" -- is unanswerable from a one-line hunk no
  * matter how the question is phrased. The classifier's context problem again,

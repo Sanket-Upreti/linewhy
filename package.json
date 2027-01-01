@@ -1,17 +1,17 @@
 {
-  "name": "strata-blame",
+  "name": "linewhy",
   "version": "0.3.0",
   "type": "module",
-  "description": "git blame names the last commit that touched a line. strata finds the commit that decided it.",
+  "description": "git blame names the last commit that touched a line. linewhy finds the commit that decided it.",
   "license": "MIT",
   "author": "Sanket Upreti",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Sanket-Upreti/strata.git"
+    "url": "git+https://github.com/Sanket-Upreti/linewhy.git"
   },
-  "homepage": "https://github.com/Sanket-Upreti/strata#readme",
+  "homepage": "https://github.com/Sanket-Upreti/linewhy#readme",
   "bugs": {
-    "url": "https://github.com/Sanket-Upreti/strata/issues"
+    "url": "https://github.com/Sanket-Upreti/linewhy/issues"
   },
   "keywords": [
     "git",
@@ -23,7 +23,7 @@
     "cli"
   ],
   "bin": {
-    "strata": "dist/cli.js"
+    "linewhy": "dist/cli.js"
   },
   "files": [
     "dist",
@@ -33,10 +33,10 @@
     "node": ">=22"
   },
   "scripts": {
-    "strata": "node src/cli.ts",
+    "linewhy": "node src/cli.ts",
     "build": "tsc -p tsconfig.build.json",
     "prepare": "npm run build",
-    "fixture": "bash test/make-fixture.sh /tmp/strata-fixture",
+    "fixture": "bash test/make-fixture.sh /tmp/linewhy-fixture",
     "eval": "node test/eval.ts",
     "test": "node --test test/*.test.ts",
     "typecheck": "tsc --noEmit"

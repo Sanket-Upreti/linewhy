@@ -1,6 +1,6 @@
-# How strata is tested
+# How linewhy is tested
 
-Strata makes a judgement, so passing tests are not enough. This page shows how that
+Linewhy makes a judgement, so passing tests are not enough. This page shows how that
 judgement is scored, what the scores are, and which ideas failed.
 
 ## Testing
@@ -30,11 +30,11 @@ the score it prints is a measure of judgement, not of plumbing.
 ## The sample repository
 
 The fastest way to see a descent that actually peels something is the fixture —
-a throwaway repo whose history has known strata:
+a throwaway repo whose history has known layers:
 
 ```sh
-./test/make-fixture.sh /tmp/strata-fixture
-node src/cli.ts why src/auth/session.js:3 -C /tmp/strata-fixture
+./test/make-fixture.sh /tmp/linewhy-fixture
+node src/cli.ts src/auth/session.js:3 -C /tmp/linewhy-fixture
 ```
 
 For that target the fixture builds five commits (oldest first):
@@ -45,7 +45,7 @@ For that target the fixture builds five commits (oldest first):
 4. `refactor: move session config under src/auth` (a `git mv`)
 5. `chore: run prettier across src/` (reindents everything)
 
-`git blame` on line 3 returns commit 5. `strata` should return commit 2.
+`git blame` on line 3 returns commit 5. `linewhy` should return commit 2.
 
 It builds seven scenarios in all, each with a written-down correct answer in
 `test/cases.json`:
@@ -72,7 +72,7 @@ because a case won on a keyword measures the regex, not the judgement.
 ## The eval harness
 
 ```sh
-./test/make-fixture.sh /tmp/strata-fixture
+./test/make-fixture.sh /tmp/linewhy-fixture
 node test/eval.ts                                   # heuristics only
 node test/eval.ts --classifier heuristic,model      # compare
 node test/eval.ts --classifier model --provider ollama --model qwen2.5-coder:3b
@@ -253,7 +253,7 @@ strict adjacency to `<` or `</`, so that `attempt < maxRetries` becoming
 the eight eval cases the section fires on exactly one commit, the intended one.
 
 Known limitation: renaming an **exported** symbol is called cosmetic here, and
-to a consumer of that module it is not. strata asks what put a line in *this*
+to a consumer of that module it is not. linewhy asks what put a line in *this*
 file, so the answer is defensible — but it is the one most likely to be argued
 with.
 
@@ -336,7 +336,7 @@ right. The summary reports a range (`3–4/8`) whenever runs disagree.
 
 Cases live in `test/cases.json`. A case whose repo is missing is **skipped rather
 than failed**. The fixture cases run anywhere. The five thread-mark cases need a
-clone beside strata, at the commit they were written for:
+clone beside linewhy, at the commit they were written for:
 
 ```sh
 git clone https://github.com/Sanket-Upreti/thread-mark.git ../thread-mark
@@ -344,7 +344,7 @@ cd ../thread-mark
 git checkout "$(git log -1 --format=%H --grep='save threads in a repo')"
 ```
 
-`STRATA_THREAD_MARK` points to a clone in another place.
+`LINEWHY_THREAD_MARK` points to a clone in another place.
 
 The eval deliberately builds the model classifier **without** a heuristic
 fallback. In the CLI, degrading is right; in an eval it would quietly score the
@@ -356,7 +356,7 @@ Six of the first eight cases were fixtures built by `test/make-fixture.sh` to
 fail in ways already understood, which is close to grading your own homework.
 Five cases now come from [**thread-mark**](https://github.com/Sanket-Upreti/thread-mark),
 a Slack-thread-to-markdown tool that then had 19
-commits of ordinary history and no idea strata exists:
+commits of ordinary history and no idea linewhy exists:
 
 | case | traced line | answer |
 | --- | --- | --- |
@@ -387,7 +387,7 @@ its direction control in reach"* — argues for cosmetic in both places.
 
 `--provider mock` never touches the network and answers from the same evidence
 the real prompt carries, so the pipeline, the parser and the harness can all be
-exercised for free. `STRATA_MOCK` picks the failure to rehearse:
+exercised for free. `LINEWHY_MOCK` picks the failure to rehearse:
 
 | Value | Rehearses |
 | --- | --- |

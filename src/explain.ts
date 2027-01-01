@@ -1,5 +1,5 @@
 /**
- * `strata what` -- plain-language description of a piece of code.
+ * `linewhy what` -- plain-language description of a piece of code.
  *
  * A different question from `why`, deliberately kept a different command.
  * `why` is archaeology: which commit decided this. `what` is comprehension:

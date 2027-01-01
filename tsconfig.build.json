@@ -1,6 +1,6 @@
 {
   // The published package. Node does not strip types from a file inside
-  // node_modules, so an installed strata has to be JavaScript already.
+  // node_modules, so an installed linewhy has to be JavaScript already.
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "noEmit": false,

@@ -1,10 +1,10 @@
 /**
- * Where keys come from, and whether the user gave them to strata.
+ * Where keys come from, and whether the user gave them to linewhy.
  *
  * The distinction matters because a model classifier sends diffs to a third
  * party. A GROQ_API_KEY exported for some other tool is not permission to do
  * that with this repository, so finding one is not enough to turn a model on.
- * A key in strata's own config file is, and so is naming a provider.
+ * A key in linewhy's own config file is, and so is naming a provider.
  */
 
 import { readFileSync } from 'node:fs';
@@ -22,7 +22,7 @@ type Env = Record<string, string | undefined>;
 
 export function configPath(env: Env = process.env): string {
   const base = env['XDG_CONFIG_HOME'] || join(homedir(), '.config');
-  return join(base, 'strata', '.env');
+  return join(base, 'linewhy', '.env');
 }
 
 /**
@@ -47,7 +47,7 @@ export function loadConfig(files: string[], env: Env = process.env): { modelRequ
     }
   }
 
-  return { modelRequested: keyInFile || (env['STRATA_PROVIDER'] ?? '') !== '' };
+  return { modelRequested: keyInFile || (env['LINEWHY_PROVIDER'] ?? '') !== '' };
 }
 
 /** The first provider key that is set, for telling the user it was not used. */

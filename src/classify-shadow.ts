@@ -12,7 +12,7 @@ import { appendFile, mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { Classifier, ClassifyInput, Verdict } from './types.ts';
 
-export const DEFAULT_LOG_PATH = '.strata/disagreements.jsonl';
+export const DEFAULT_LOG_PATH = '.linewhy/disagreements.jsonl';
 
 export type DisagreementRecord = {
   at: string;

@@ -101,7 +101,7 @@ export async function readLines(target: Target, root: string): Promise<string[]>
 }
 
 /**
- * The whole file at HEAD. `strata what` needs surrounding context, not a slice.
+ * The whole file at HEAD. `linewhy what` needs surrounding context, not a slice.
  *
  * HEAD rather than the working tree, for the same reason line numbers are
  * validated against HEAD: every other answer this tool gives is about

@@ -1,7 +1,7 @@
 # Reference
 
 Every option, the output format, the rules, and what to do when something fails.
-To install strata, see the [README](../README.md).
+To install linewhy, see the [README](../README.md).
 
 ## Two commands
 
@@ -9,11 +9,14 @@ They answer different questions about the same line, and it is worth being
 clear which one you want.
 
 ```sh
-strata why  src/lib/invoice.ts:83   # which decision put this line here
-strata what src/lib/invoice.ts:83   # what this code receives, does, returns
+linewhy src/lib/invoice.ts:83        # which decision put this line here
+linewhy what src/lib/invoice.ts:83   # what this code receives, does, returns
 ```
 
-`why` is archaeology. It walks git history and needs no key.
+The first one is `why`, the default. `linewhy why <file>:<line>` does the same.
+
+`why` is archaeology.
+ It walks git history and needs no key.
 
 `what` is comprehension. It sends the **enclosing function** to a model and
 gets back inputs, steps, outputs, and anything a reader would otherwise
@@ -85,8 +88,8 @@ truncated from the top; the signature is reported separately either way.
 
 ```
 usage
-  strata why <file>:<line>
-  strata why <file>:<start>-<end>
+  linewhy <file>:<line>
+  linewhy <file>:<start>-<end>
 
 options
   -C, --repo <path>       repository to inspect (default: current directory)
@@ -96,7 +99,7 @@ options
       --model <id>        model name, overriding the provider default
       --log <path>        append shadow disagreements to this file
                           (default with --classifier shadow:
-                          .strata/disagreements.jsonl)
+                          .linewhy/disagreements.jsonl)
       --no-log            never write a log file
       --json              emit the descent as JSON
   -h, --help              show usage
@@ -120,16 +123,16 @@ have no history to descend.
 
 ```sh
 # a single line, in the repo you are standing in
-strata why src/lib/auth.ts:142
+linewhy src/lib/auth.ts:142
 
 # a range, in another repo, digging deeper than the default
-strata why src/app/page.tsx:40-52 -C ~/code/app --depth 25
+linewhy src/app/page.tsx:40-52 -C ~/code/app --depth 25
 
 # machine-readable, for scripting or for inspecting the signals
-strata why src/lib/auth.ts:142 --json | jq '.layers[].verdict'
+linewhy src/lib/auth.ts:142 --json | jq '.layers[].verdict'
 
 # a local model, no key, no network beyond localhost
-strata why src/lib/auth.ts:142 --provider ollama --model qwen2.5-coder:3b
+linewhy src/lib/auth.ts:142 --provider ollama --model qwen2.5-coder:3b
 ```
 
 **Exit codes**
@@ -235,7 +238,7 @@ Everything is data. `BULK_FILE_COUNT` and the regexes sit at the top of
 exactly which signals fired and how they scored:
 
 ```sh
-strata why src/lib/auth.ts:142 --json | jq '.layers[] | {sha: .commit.short, verdict: .verdict.kind, signals: [.verdict.signals[] | .name]}'
+linewhy src/lib/auth.ts:142 --json | jq '.layers[] | {sha: .commit.short, verdict: .verdict.kind, signals: [.verdict.signals[] | .name]}'
 ```
 
 If you add a signal, add it to the table above too — the table *is* the spec.
@@ -253,18 +256,18 @@ If you add a signal, add it to the table above too — the table *is* the spec.
 **For one run,** set the key in the environment and pass `--provider`. A key alone does not choose a
 provider, because a model receives your diffs and the key may be there for another tool.
 
-**For every run,** put the key in strata's own config file, `~/.config/strata/.env`. If
-`XDG_CONFIG_HOME` is set, strata uses that folder in place of `~/.config`. `strata --help` prints
+**For every run,** put the key in linewhy's own config file, `~/.config/linewhy/.env`. If
+`XDG_CONFIG_HOME` is set, linewhy uses that folder in place of `~/.config`. `linewhy --help` prints
 the full path. [`.env.example`](../.env.example) shows all the settings.
 
-Strata never reads the `.env` file of the repository you run it in.
+Linewhy never reads the `.env` file of the repository you run it in.
 
 ## Using a model
 
 `src/classify-model.ts`. Same signature, different kind of judgement.
 
 ```sh
-strata why src/http/retry.js:3 --classifier model
+linewhy src/http/retry.js:3 --classifier model
 ```
 
 ### The prompt
@@ -327,7 +330,7 @@ outside. Each backoff prints one line to **stderr** — never stdout, so `--json
 stays clean:
 
 ```
-strata: Groq rate-limited — waiting 60.0s, then attempt 2/3
+linewhy: Groq rate-limited — waiting 60.0s, then attempt 2/3
 ```
 
 and the totals land in the footer, kept separate from the wall clock so a slow
@@ -363,7 +366,7 @@ this works on any provider that sends them and does nothing on those that do
 not.
 
 ```
-strata: Groq token budget low (412 left, next call ~840) — pausing 2.3s for refill
+linewhy: Groq token budget low (412 left, next call ~840) — pausing 2.3s for refill
 … 8 calls · 4210ms · 3 paced (6.9s)
 ```
 
@@ -396,11 +399,11 @@ sleeping through several attempts first. Daily quotas reset at 00:00 UTC.
 ## Shadow mode
 
 ```sh
-strata why src/http/retry.js:3 --classifier shadow
+linewhy src/http/retry.js:3 --classifier shadow
 ```
 
 Runs both classifiers, answers with the model, and appends every disagreement
-to `.strata/disagreements.jsonl`. Only `--classifier shadow` or `--log` writes this
+to `.linewhy/disagreements.jsonl`. Only `--classifier shadow` or `--log` writes this
 file. `auto` shows disagreements but does not record them. They appear inline — the shape of
 it, with a model's wording standing in for whatever yours actually says:
 
@@ -420,11 +423,11 @@ the model is rate-limited, so racing them would spend quota to save nothing.
 
 ## Troubleshooting
 
-**`strata: fatal: not a git repository`** — you are outside a repo, or `--repo`
+**`linewhy: fatal: not a git repository`** — you are outside a repo, or `--repo`
 points somewhere that is not one.
 
 **`error: pathspec '…' did not match any file(s) known to git`** — the file is
-untracked or the path is wrong. `strata` deliberately does not fall back to the
+untracked or the path is wrong. `linewhy` deliberately does not fall back to the
 filesystem; a file git does not track has no history.
 
 **`… has N lines at HEAD, asked for M`** — line numbers are validated against
@@ -437,7 +440,7 @@ on Node's own type stripping, which needs 24 or newer. Check with
 `node --version`, and if it disagrees with `mise.toml` your shell is not using
 the pinned toolchain — `mise install && eval "$(mise activate zsh)"`.
 
-**`strata: no such directory: …`** — `--repo`/`-C` points at a path that does
+**`linewhy: no such directory: …`** — `--repo`/`-C` points at a path that does
 not exist. Node reports a bad working directory and a missing `git` binary with
 the same `ENOENT`, so this message distinguishes them; if git really is
 missing, it says that instead.
@@ -457,7 +460,7 @@ with `--classifier model` to see the underlying error, which is usually a bad
 key, a model id the provider does not recognise, or a rate limit.
 
 **`… returned 404`** — almost always the model id. They drift; check the
-provider's model list and override with `--model` or `STRATA_MODEL`.
+provider's model list and override with `--model` or `LINEWHY_MODEL`.
 
 ## Known limits
 

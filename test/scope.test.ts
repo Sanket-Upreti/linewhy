@@ -1,6 +1,6 @@
 /**
  * Scope extraction and explanation parsing — the deterministic half of
- * `strata what`. The model's prose cannot be asserted on; which lines it was
+ * `linewhy what`. The model's prose cannot be asserted on; which lines it was
  * shown, and whether its reply survives validation, can be.
  *
  *   node --test test/

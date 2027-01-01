@@ -35,7 +35,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 
 /** Git Bash on Windows maps /tmp to the user's temp folder. Node does not. */
 const DEFAULT_FIXTURE =
-  process.platform === 'win32' ? join(tmpdir(), 'strata-fixture') : '/tmp/strata-fixture';
+  process.platform === 'win32' ? join(tmpdir(), 'linewhy-fixture') : '/tmp/linewhy-fixture';
 
 type Case = {
   id: string;
@@ -57,7 +57,7 @@ type Outcome = {
 function expand(path: string, fixture: string): string {
   return path
     .replace('$FIXTURE', fixture)
-    .replace('$THREAD_MARK', process.env['STRATA_THREAD_MARK'] ?? join(HERE, '../../thread-mark'))
+    .replace('$THREAD_MARK', process.env['LINEWHY_THREAD_MARK'] ?? join(HERE, '../../thread-mark'))
     .replace('$HOME', homedir());
 }
 
@@ -124,10 +124,10 @@ async function runCase(kase: Case, classify: Classifier, fixture: string): Promi
 function buildClassifier(name: string): Classifier {
   if (name === 'heuristic') return heuristicClassifier;
 
-  const cfg = resolveModelConfig(process.env['STRATA_PROVIDER']);
+  const cfg = resolveModelConfig(process.env['LINEWHY_PROVIDER']);
   if (cfg === null) {
     throw new Error(
-      `classifier '${name}' needs a provider — set an API key or STRATA_PROVIDER=ollama`,
+      `classifier '${name}' needs a provider — set an API key or LINEWHY_PROVIDER=ollama`,
     );
   }
   // No fallback here on purpose. In the CLI, degrading to heuristics is the
@@ -249,13 +249,13 @@ async function main(): Promise<number> {
     return i === -1 ? undefined : argv[i + 1];
   };
 
-  const fixture = read('--fixture') ?? process.env['STRATA_FIXTURE'] ?? DEFAULT_FIXTURE;
+  const fixture = read('--fixture') ?? process.env['LINEWHY_FIXTURE'] ?? DEFAULT_FIXTURE;
   const runs = Math.max(1, Number(read('--runs') ?? 1));
   const names = (read('--classifier') ?? 'heuristic').split(',').map((s) => s.trim());
   const provider = read('--provider');
   const model = read('--model');
-  if (provider !== undefined) process.env['STRATA_PROVIDER'] = provider;
-  if (model !== undefined) process.env['STRATA_MODEL'] = model;
+  if (provider !== undefined) process.env['LINEWHY_PROVIDER'] = provider;
+  if (model !== undefined) process.env['LINEWHY_MODEL'] = model;
 
   reportRetriesToStderr();
 

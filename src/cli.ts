@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 /**
- * strata — dig past the noise commits to the decision behind a line.
+ * linewhy — dig past the noise commits to the decision behind a line.
  */
 
 import { readFileSync } from 'node:fs';
@@ -30,12 +30,12 @@ const VERSION = (
 const CLASSIFIERS = ['auto', 'heuristic', 'model', 'shadow'] as const;
 type ClassifierName = (typeof CLASSIFIERS)[number];
 
-const USAGE = `strata ${VERSION} — why is this line here, and what does it do?
+const USAGE = `linewhy ${VERSION} — why is this line here, and what does it do?
 
 usage
-  strata why  <file>:<line>        which decision put this line here
-  strata why  <file>:<start>-<end>
-  strata what <file>:<line>        what the surrounding code receives and returns
+  linewhy <file>:<line>         which decision put this line here
+  linewhy <file>:<start>-<end>
+  linewhy what <file>:<line>    what the surrounding code receives and returns
 
 options
   -C, --repo <path>       repository to inspect (default: current directory)
@@ -58,7 +58,9 @@ classifiers
   auto       shadow when you have chosen a provider, heuristic otherwise
 
 commands
-  why   git archaeology: peels cosmetic commits to find the deciding one.
+  why   the default, so you can leave the word out.
+        git archaeology: peels cosmetic commits to find the deciding one.
+
         Works with no key at all, on heuristics.
   what  code comprehension: sends the enclosing function to a model and
         reports what it receives, does and returns. Needs a provider --
@@ -75,10 +77,10 @@ privacy
   this computer.
 
 examples
-  strata why  src/lib/auth.ts:142
-  strata why  src/app/page.tsx:40-52 --depth 25 --classifier heuristic
-  strata what src/lib/invoice.ts:83
-  strata what src/lib/auth.ts:142 --provider ollama --model qwen2.5-coder:3b
+  linewhy src/lib/auth.ts:142
+  linewhy src/app/page.tsx:40-52 --depth 25 --classifier heuristic
+  linewhy what src/lib/invoice.ts:83
+  linewhy what src/lib/auth.ts:142 --provider ollama --model qwen2.5-coder:3b
 `;
 
 type Args = {
@@ -157,8 +159,15 @@ function parseArgs(argv: string[]): Args {
     }
   }
 
-  args.command = positional[0];
-  args.spec = positional[1];
+  // `linewhy file:line` is the whole command in the common case. The word `why`
+  // is still accepted, so that it reads as a pair with `what`.
+  if (positional[0] === 'why' || positional[0] === 'what') {
+    args.command = positional[0];
+    args.spec = positional[1];
+  } else if (positional[0] !== undefined) {
+    args.command = 'why';
+    args.spec = positional[0];
+  }
   return args;
 }
 
@@ -186,7 +195,7 @@ export type ChosenClassifier = {
 };
 
 function chooseClassifier(args: Args, repo: string, modelRequested: boolean): ChosenClassifier {
-  if (args.model !== undefined) process.env['STRATA_MODEL'] = args.model;
+  if (args.model !== undefined) process.env['LINEWHY_MODEL'] = args.model;
 
   if (args.classifier === 'heuristic') {
     return { classify: heuristicClassifier, label: 'heuristic' };
@@ -284,8 +293,8 @@ async function main(modelRequested: boolean): Promise<number> {
   const args = parseArgs(process.argv.slice(2));
 
   // Before the missing-command check: --version is a complete request on its
-  // own. Testing it after meant bare `strata --version` printed usage and
-  // exited 2, while `strata why --version` worked -- backwards, and the shape
+  // own. Testing it after meant bare `linewhy --version` printed usage and
+  // exited 2, while `linewhy --version` worked -- backwards, and the shape
   // every install script and package manager probes first.
   if (args.version) {
     process.stdout.write(`${VERSION}\n`);
@@ -295,9 +304,6 @@ async function main(modelRequested: boolean): Promise<number> {
     process.stdout.write(USAGE);
     // Asking for help succeeded. Only a bare invocation is a usage error.
     return args.command === undefined && !args.help ? 2 : 0;
-  }
-  if (args.command !== 'why' && args.command !== 'what') {
-    throw new UsageError(`unknown command '${args.command}' — try 'why' or 'what'`);
   }
   if (args.spec === undefined) {
     throw new UsageError(`'${args.command}' needs a <file>:<line> target`);
@@ -330,22 +336,22 @@ async function main(modelRequested: boolean): Promise<number> {
   return 0;
 }
 
-// Never the .env in the working directory. strata runs inside other people's
+// Never the .env in the working directory. linewhy runs inside other people's
 // repositories, and the secrets there have nothing to do with it. The file
-// beside strata itself is for running from a clone.
+// beside linewhy itself is for running from a clone.
 const { modelRequested } = loadConfig([configPath(), join(import.meta.dirname, '..', '.env')]);
 
 try {
   process.exitCode = await main(modelRequested);
 } catch (err) {
   if (err instanceof UsageError) {
-    process.stderr.write(`strata: ${err.message}\n\nRun 'strata --help'.\n`);
+    process.stderr.write(`linewhy: ${err.message}\n\nRun 'linewhy --help'.\n`);
     process.exitCode = 2;
   } else if (err instanceof GitError) {
-    process.stderr.write(`strata: ${err.message}\n`);
+    process.stderr.write(`linewhy: ${err.message}\n`);
     process.exitCode = 1;
   } else if (err instanceof ModelError) {
-    process.stderr.write(`strata: ${err.message}\n`);
+    process.stderr.write(`linewhy: ${err.message}\n`);
     process.exitCode = 3;
   } else {
     throw err;
