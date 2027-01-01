@@ -115,19 +115,47 @@ On [12 test cases](docs/eval.md), many of them made to be difficult, the rules g
 A model can understand changes that the rules cannot. On the first 8 test cases, the rules got 4
 correct and the best models got 7.
 
+Use your own key. Put it in `~/.config/linewhy/.env`, and linewhy uses it on every run:
+
 ```sh
-linewhy src/auth.ts:42 --provider ollama   # runs on your computer
-linewhy src/auth.ts:42 --provider groq     # needs GROQ_API_KEY
+OPENAI_API_KEY=your-key
 ```
+
+| Provider | Key |
+| --- | --- |
+| OpenAI | `OPENAI_API_KEY` |
+| Claude | `ANTHROPIC_API_KEY` |
+| Google Gemini | `GEMINI_API_KEY` |
+| Groq, Cerebras, Mistral, DeepSeek, xAI, OpenRouter | `GROQ_API_KEY`, `CEREBRAS_API_KEY`, and so on |
+| [Jev](https://docs.typesafe.ai) | `TYPESAFE_API_KEY` |
+| Ollama, on your computer | none, use `--provider ollama` |
+| Any other service with an OpenAI-compatible API | `LINEWHY_BASE_URL`, `LINEWHY_API_KEY` and `LINEWHY_MODEL` |
+
+If the key is already in your environment, name the provider: `linewhy src/auth.ts:42 --provider openai`.
+The [reference](docs/reference.md#choose-a-provider) has the full list.
 
 A model also gives you a second command, which explains the function around a line:
 
 ```sh
-linewhy what src/auth.ts:42 --provider groq
+linewhy what src/auth.ts:42
 ```
 
-You can use Groq, Cerebras, Google AI Studio, OpenRouter or Ollama. The
-[reference](docs/reference.md#choose-a-provider) shows how to set a key.
+### How Jev decides
+
+Jev does not write text. It gives a probability to each answer in a list, so linewhy asks what kind
+of change the commit made, and adds up the two sides. The numbers here are an example:
+
+```mermaid
+flowchart TD
+    Q["What did this commit do to the line?"] --> L["<b>Only the look: 92%</b><br/>layout 81%<br/>name 8%<br/>moved, comment, syntax, style 3%"]
+    Q --> M["<b>The meaning: 8%</b><br/>value 1%<br/>condition 2%<br/>logic 4%<br/>new code 1%"]
+    L --> D{"Is the look<br/>70% or more?"}
+    M --> D
+    D -->|"Yes"| P["Go past the commit<br/>Reason: only the layout changed"]
+    D -->|"No"| S["Stop<br/>This is the answer"]
+```
+
+Jev cannot explain code, so `linewhy what` needs one of the other providers.
 
 ## Privacy
 

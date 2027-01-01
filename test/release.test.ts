@@ -131,7 +131,7 @@ test('config: a key in the config file requests a model, one in the environment 
 
   const env: Record<string, string | undefined> = { GEMINI_API_KEY: 'x' };
   assert.equal(loadConfig([], env).modelRequested, false);
-  assert.equal(unusedKey(env), 'GEMINI_API_KEY');
+  assert.deepEqual(unusedKey(env), { name: 'GEMINI_API_KEY', provider: 'gemini' });
 
   assert.equal(loadConfig([file], env).modelRequested, true);
   assert.equal(env['LINEWHY_MODEL'], 'some-model');

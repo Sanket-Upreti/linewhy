@@ -50,6 +50,7 @@ linewhy/
 │   ├── classify.ts         heuristic signals and scoring
 │   ├── classify-model.ts   the prompt, the parser, the repair attempt
 │   ├── classify-shadow.ts  runs both, records disagreements
+│   ├── jev.ts              the question for Jev, and how its answer is read
 │   ├── model.ts            OpenAI-compatible chat client, providers, retries
 │   ├── descend.ts          the peel loop and its stop conditions
 │   ├── render.ts           terminal output

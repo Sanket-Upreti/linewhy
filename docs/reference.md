@@ -95,7 +95,8 @@ options
   -C, --repo <path>       repository to inspect (default: current directory)
   -d, --depth <n>         maximum layers to peel (default: 12)
       --classifier <how>  auto | heuristic | model | shadow (default: auto)
-      --provider <id>     groq | cerebras | gemini | openrouter | ollama | mock
+      --provider <id>     groq, cerebras, gemini, openrouter, openai, claude,
+                          mistral, deepseek, xai, jev, ollama, custom, mock
       --model <id>        model name, overriding the provider default
       --log <path>        append shadow disagreements to this file
                           (default with --classifier shadow:
@@ -245,13 +246,37 @@ If you add a signal, add it to the table above too — the table *is* the spec.
 
 ## Choose a provider
 
-| Provider | `--provider` | Key |
-| --- | --- | --- |
-| [Groq](https://console.groq.com) | `groq` | `GROQ_API_KEY` |
-| [Cerebras](https://cloud.cerebras.ai) | `cerebras` | `CEREBRAS_API_KEY` |
-| [Google AI Studio](https://aistudio.google.com/apikey) | `gemini` | `GEMINI_API_KEY` |
-| [OpenRouter](https://openrouter.ai/keys) | `openrouter` | `OPENROUTER_API_KEY` |
-| [Ollama](https://ollama.com) | `ollama` | none, it runs on your computer |
+| Provider | `--provider` | Key | Default model |
+| --- | --- | --- | --- |
+| [Groq](https://console.groq.com) | `groq` | `GROQ_API_KEY` | `openai/gpt-oss-120b` |
+| [Cerebras](https://cloud.cerebras.ai) | `cerebras` | `CEREBRAS_API_KEY` | `gpt-oss-120b` |
+| [Google AI Studio](https://aistudio.google.com/apikey) | `gemini` | `GEMINI_API_KEY` | `gemini-flash-lite-latest` |
+| [OpenRouter](https://openrouter.ai/keys) | `openrouter` | `OPENROUTER_API_KEY` | `openrouter/free` |
+| [OpenAI](https://platform.openai.com/api-keys) | `openai` | `OPENAI_API_KEY` | `gpt-6-luna` |
+| [Claude](https://platform.claude.com) | `claude` | `ANTHROPIC_API_KEY` | `claude-opus-5-6` |
+| [Mistral](https://console.mistral.ai) | `mistral` | `MISTRAL_API_KEY` | `mistral-large-latest` |
+| [DeepSeek](https://platform.deepseek.com) | `deepseek` | `DEEPSEEK_API_KEY` | `deepseek-flash` |
+| [xAI](https://console.x.ai) | `xai` | `XAI_API_KEY` | `grok-4.7` |
+| [Jev](https://docs.typesafe.ai) | `jev` | `TYPESAFE_API_KEY` | `jev-latest` |
+| [Ollama](https://ollama.com) | `ollama` | none, it runs on your computer | `qwen2.5-coder:3b` |
+| Anything else | `custom` | `LINEWHY_API_KEY`, if it needs one | none, you must name one |
+
+Use `--model` or `LINEWHY_MODEL` for a different model. The Claude default is a strong model;
+`--model claude-haiku-5-5` costs much less. `openrouter/free` picks a free model for you, so two runs
+can get different models. Some free models can keep what you send; read their terms first.
+
+**Anything else** means a service or a local server with an OpenAI-compatible API, such as LM Studio,
+vLLM, LiteLLM or a company gateway:
+
+```sh
+LINEWHY_BASE_URL=http://localhost:1234/v1
+LINEWHY_MODEL=my-model
+# LINEWHY_API_KEY=your-key
+```
+
+The requests follow the documentation of each provider and are tested against a local server. Only
+Groq, Google AI Studio and Ollama have measured scores in [the eval](eval.md#measured-baselines). If
+another provider returns an error, please open an issue.
 
 **For one run,** set the key in the environment and pass `--provider`. A key alone does not choose a
 provider, because a model receives your diffs and the key may be there for another tool.
@@ -295,10 +320,34 @@ to override a misleading prefix, which is the heuristics' blind spot.
 The user message is the commit metadata, the raw diff (capped at
 `MAX_DIFF_LINES`), and the novel lines. Nothing is pre-digested into a verdict.
 
+### Jev: probabilities in place of text
+
+`src/jev.ts`. Jev answers typed questions and returns a probability for each
+possible answer. It writes no text, so there is no JSON to repair and no reason
+sentence to read.
+
+Linewhy asks one question: **what did this commit do to the lines?** There are
+ten answers. Six belong to the cosmetic side (layout, rename, move, comment,
+syntax, appearance) and four to the semantic side (value, condition, logic, new
+code). Linewhy adds up the probabilities of each side:
+
+- **Cosmetic is 70% or more:** go past the commit.
+- **Less than 70%:** stop. Going past the right commit loses the answer, and
+  stopping too early does not.
+
+The most probable answer on the winning side becomes the reason you see. That is
+why the question has ten answers and not two: a plain "cosmetic or semantic?"
+would give a number with no reason.
+
+The 70% comes from the Jev documentation as a starting point. It has not been
+tuned on the eval. To measure it, run
+`LINEWHY_PROVIDER=jev npm run eval -- --classifier model` with your key.
+
 ### Why raw `fetch` and not an SDK
 
-Every provider above speaks the OpenAI-compatible `/chat/completions` shape, so
-one 200-line client covers all of them and runtime dependencies stay at zero.
+Most providers above speak the OpenAI-compatible `/chat/completions` shape.
+Claude and Jev each need one small function more, and runtime dependencies stay
+at zero.
 More to the point, the things worth learning here — what the request actually
 looks like, how a small model breaks its output contract, what a 429 does to a
 loop — are exactly what an SDK hides.

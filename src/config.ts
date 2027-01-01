@@ -12,11 +12,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { parseEnv } from 'node:util';
 
-import { PROVIDERS } from './model.ts';
-
-const KEY_NAMES = Object.values(PROVIDERS)
-  .map((p) => p.envKey)
-  .filter((name) => name !== null);
+import { PROVIDERS, type ProviderId, detectProvider } from './model.ts';
 
 type Env = Record<string, string | undefined>;
 
@@ -29,9 +25,14 @@ export function configPath(env: Env = process.env): string {
  * Copy config files into `env`, and report whether a model was asked for.
  *
  * Variables that are already set win, and earlier files win over later ones.
+ * `provider` is the one whose key is in a file. It is reported separately so
+ * that a key for another provider in the environment is not used in its place.
  */
-export function loadConfig(files: string[], env: Env = process.env): { modelRequested: boolean } {
-  let keyInFile = false;
+export function loadConfig(
+  files: string[],
+  env: Env = process.env,
+): { modelRequested: boolean; provider: ProviderId | undefined } {
+  const inFiles: Env = {};
 
   for (const file of files) {
     let text: string;
@@ -42,15 +43,18 @@ export function loadConfig(files: string[], env: Env = process.env): { modelRequ
     }
     for (const [name, value] of Object.entries(parseEnv(text))) {
       if (value === undefined || value === '') continue;
-      if (KEY_NAMES.includes(name)) keyInFile = true;
+      inFiles[name] ??= value;
       if ((env[name] ?? '') === '') env[name] = value;
     }
   }
 
-  return { modelRequested: keyInFile || (env['LINEWHY_PROVIDER'] ?? '') !== '' };
+  const provider = detectProvider(inFiles);
+  const named = (env['LINEWHY_PROVIDER'] || env['LINEWHY_BASE_URL'] || '') !== '';
+  return { modelRequested: provider !== undefined || named, provider };
 }
 
 /** The first provider key that is set, for telling the user it was not used. */
-export function unusedKey(env: Env = process.env): string | undefined {
-  return KEY_NAMES.find((name) => (env[name] ?? '') !== '');
+export function unusedKey(env: Env = process.env): { name: string; provider: ProviderId } | undefined {
+  const provider = detectProvider(env);
+  return provider && { name: PROVIDERS[provider].envKey as string, provider };
 }

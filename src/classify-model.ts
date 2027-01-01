@@ -10,6 +10,7 @@
 
 import { novelLines } from './classify.ts';
 import { identifierSubstitutions } from './rename.ts';
+import { askJev } from './jev.ts';
 import { type ChatResult, type ModelConfig, chat } from './model.ts';
 import type { Classifier, ClassifyInput, Verdict } from './types.ts';
 
@@ -254,7 +255,28 @@ export function makeModelClassifier(cfg: ModelConfig, opts: ModelClassifierOptio
     let user = prompt;
     let lastError = 'unknown';
 
-    for (let attempt = 1; attempt <= maxParseAttempts; attempt += 1) {
+    const accept = (value: ParsedVerdict, attempts: number): Verdict => ({
+      kind: value.kind,
+      confidence: value.confidence,
+      source: 'model',
+      ms: Date.now() - started,
+      attempts,
+      signals: [
+        { name: 'model', votes: value.kind, weight: value.confidence, detail: value.reason },
+      ],
+    });
+
+    // Jev returns probabilities, so there is no text to parse or repair.
+    const decides = cfg.provider.api === 'jev';
+    if (decides) {
+      try {
+        return accept(await askJev(input, cfg), 1);
+      } catch (err) {
+        lastError = (err as Error).message;
+      }
+    }
+
+    for (let attempt = 1; !decides && attempt <= maxParseAttempts; attempt += 1) {
       let result: ChatResult;
       try {
         result = await chat({ system: SYSTEM_PROMPT, user }, cfg);
@@ -266,21 +288,7 @@ export function makeModelClassifier(cfg: ModelConfig, opts: ModelClassifierOptio
       const parsed = parseVerdict(result.text);
       if (parsed.ok) {
         opts.onExchange?.({ prompt: user, result });
-        return {
-          kind: parsed.value.kind,
-          confidence: parsed.value.confidence,
-          source: 'model',
-          ms: Date.now() - started,
-          attempts: attempt,
-          signals: [
-            {
-              name: 'model',
-              votes: parsed.value.kind,
-              weight: parsed.value.confidence,
-              detail: parsed.value.reason,
-            },
-          ],
-        };
+        return accept(parsed.value, attempt);
       }
 
       lastError = parsed.error;

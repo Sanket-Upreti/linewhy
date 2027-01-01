@@ -1,6 +1,7 @@
 /**
- * A minimal chat client, written against the OpenAI-compatible
- * `/chat/completions` shape that every free provider worth using now speaks.
+ * A minimal model client. Most providers speak the OpenAI-compatible
+ * `/chat/completions` shape. Claude has its own, and Jev does not chat at all:
+ * it picks an answer from a list (see `jev.ts`).
  *
  * Deliberately raw `fetch` rather than an SDK. The whole point of v0.2 is to
  * learn what the request and response actually look like, where a small model
@@ -8,7 +9,20 @@
  * An SDK would hide all three. It also keeps runtime dependencies at zero.
  */
 
-export type ProviderId = 'groq' | 'cerebras' | 'gemini' | 'openrouter' | 'ollama' | 'mock';
+export type ProviderId =
+  | 'groq'
+  | 'cerebras'
+  | 'gemini'
+  | 'openrouter'
+  | 'openai'
+  | 'claude'
+  | 'mistral'
+  | 'deepseek'
+  | 'xai'
+  | 'jev'
+  | 'custom'
+  | 'ollama'
+  | 'mock';
 
 export type ProviderPreset = {
   id: ProviderId;
@@ -16,8 +30,18 @@ export type ProviderPreset = {
   baseUrl: string;
   /** Environment variable holding the key, or null when none is needed. */
   envKey: string | null;
-  defaultModel: string;
+  /** Null when there is no sensible default, so the user has to name one. */
+  defaultModel: string | null;
   note: string;
+  /** Request shape. OpenAI-compatible chat when left out. */
+  api?: 'claude' | 'jev';
+  /**
+   * The model thinks before it answers. It then needs room and time for that,
+   * and it usually rejects a temperature.
+   */
+  reasons?: true;
+  /** OpenAI's own reasoning models reject `max_tokens`. */
+  tokenField?: 'max_completion_tokens';
 };
 
 /**
@@ -43,7 +67,7 @@ export const PROVIDERS: Record<ProviderId, ProviderPreset> = {
     label: 'Cerebras',
     baseUrl: 'https://api.cerebras.ai/v1',
     envKey: 'CEREBRAS_API_KEY',
-    defaultModel: 'llama-3.3-70b',
+    defaultModel: 'gpt-oss-120b',
     note: 'free tier, fast',
   },
   gemini: {
@@ -68,8 +92,74 @@ export const PROVIDERS: Record<ProviderId, ProviderPreset> = {
     label: 'OpenRouter',
     baseUrl: 'https://openrouter.ai/api/v1',
     envKey: 'OPENROUTER_API_KEY',
-    defaultModel: 'deepseek/deepseek-chat-v3-0324:free',
-    note: 'many models behind one key; :free variants are rate-limited',
+    // A router over whatever is free today. Single free models disappear.
+    defaultModel: 'openrouter/free',
+    note: 'many models behind one key; the free router picks a model for you',
+    reasons: true,
+  },
+  openai: {
+    id: 'openai',
+    label: 'OpenAI',
+    baseUrl: 'https://api.openai.com/v1',
+    envKey: 'OPENAI_API_KEY',
+    defaultModel: 'gpt-6-luna',
+    note: 'paid; the default is the low-cost model',
+    reasons: true,
+    tokenField: 'max_completion_tokens',
+  },
+  claude: {
+    id: 'claude',
+    label: 'Claude',
+    baseUrl: 'https://api.anthropic.com/v1',
+    envKey: 'ANTHROPIC_API_KEY',
+    defaultModel: 'claude-opus-5-6',
+    note: 'paid; --model claude-haiku-5-5 costs much less',
+    api: 'claude',
+    reasons: true,
+  },
+  mistral: {
+    id: 'mistral',
+    label: 'Mistral',
+    baseUrl: 'https://api.mistral.ai/v1',
+    envKey: 'MISTRAL_API_KEY',
+    defaultModel: 'mistral-large-latest',
+    note: 'paid',
+  },
+  deepseek: {
+    id: 'deepseek',
+    label: 'DeepSeek',
+    baseUrl: 'https://api.deepseek.com',
+    envKey: 'DEEPSEEK_API_KEY',
+    defaultModel: 'deepseek-flash',
+    note: 'paid, low cost',
+    reasons: true,
+  },
+  xai: {
+    id: 'xai',
+    label: 'xAI',
+    baseUrl: 'https://api.x.ai/v1',
+    envKey: 'XAI_API_KEY',
+    defaultModel: 'grok-4.7',
+    note: 'paid',
+    reasons: true,
+  },
+  jev: {
+    id: 'jev',
+    label: 'Jev',
+    baseUrl: 'https://api.typesafe.ai/v1',
+    envKey: 'TYPESAFE_API_KEY',
+    defaultModel: 'jev-latest',
+    note: 'paid, very low cost; decides, but cannot write, so not for `what`',
+    api: 'jev',
+  },
+  custom: {
+    id: 'custom',
+    label: 'Custom',
+    baseUrl: '', // LINEWHY_BASE_URL
+    envKey: 'LINEWHY_API_KEY',
+    defaultModel: null,
+    note: 'any other service or local server with an OpenAI-compatible API',
+    reasons: true,
   },
   ollama: {
     id: 'ollama',
@@ -89,8 +179,29 @@ export const PROVIDERS: Record<ProviderId, ProviderPreset> = {
   },
 };
 
-/** Auto-detection order. Ollama is excluded: we cannot probe it cheaply. */
-const DETECT_ORDER: ProviderId[] = ['groq', 'cerebras', 'gemini', 'openrouter'];
+/** Names that people reasonably try. */
+const ALIASES: Record<string, ProviderId> = {
+  anthropic: 'claude',
+  google: 'gemini',
+  grok: 'xai',
+  typesafe: 'jev',
+};
+
+/**
+ * Auto-detection order, free tiers first. Ollama is excluded: we cannot probe
+ * it cheaply. Custom is excluded: its address decides, not its key.
+ */
+const DETECT_ORDER: ProviderId[] = [
+  'groq', 'cerebras', 'gemini', 'openrouter',
+  'openai', 'claude', 'mistral', 'deepseek', 'xai', 'jev',
+];
+
+type Env = Record<string, string | undefined>;
+
+/** The first provider whose key is set in `env`. */
+export function detectProvider(env: Env): ProviderId | undefined {
+  return DETECT_ORDER.find((id) => (env[PROVIDERS[id].envKey as string] ?? '') !== '');
+}
 
 export type ModelConfig = {
   provider: ProviderPreset;
@@ -114,40 +225,56 @@ export class ModelError extends Error {
 /**
  * Work out which provider to talk to.
  *
- * Explicit `--provider` wins, then LINEWHY_PROVIDER, then whichever key is in
+ * Explicit `--provider` wins, then LINEWHY_PROVIDER, then LINEWHY_BASE_URL, then
+ * the provider whose key is in linewhy's config file, then whichever key is in
  * the environment. Returns null when nothing is configured, so callers can
  * fall back to the heuristics instead of failing.
  */
-export function resolveModelConfig(explicit?: string): ModelConfig | null {
-  const requested = explicit ?? process.env['LINEWHY_PROVIDER'];
+export function resolveModelConfig(explicit?: string, fromFile?: ProviderId): ModelConfig | null {
+  const baseUrl = (process.env['LINEWHY_BASE_URL'] ?? '').replace(/\/+$/, '');
+  const requested =
+    explicit ??
+    (process.env['LINEWHY_PROVIDER'] || (baseUrl === '' ? fromFile : 'custom'));
 
   let preset: ProviderPreset | undefined;
   if (requested !== undefined && requested !== '') {
-    preset = PROVIDERS[requested as ProviderId];
+    preset = Object.hasOwn(PROVIDERS, requested)
+      ? PROVIDERS[requested as ProviderId]
+      : PROVIDERS[ALIASES[requested] as ProviderId];
     if (!preset) {
       throw new ModelError(
         `unknown provider '${requested}' — try one of: ${Object.keys(PROVIDERS).join(', ')}`,
       );
     }
   } else {
-    const found = DETECT_ORDER.find((id) => {
-      const key = PROVIDERS[id].envKey;
-      return key !== null && (process.env[key] ?? '') !== '';
-    });
+    const found = detectProvider(process.env);
     if (found === undefined) return null;
     preset = PROVIDERS[found];
   }
 
+  if (preset.id === 'custom') {
+    if (baseUrl === '') {
+      throw new ModelError('the custom provider needs LINEWHY_BASE_URL, for example http://localhost:1234/v1');
+    }
+    preset = { ...preset, baseUrl, label: `Custom (${baseUrl})` };
+  }
+
   const apiKey = preset.envKey === null ? null : (process.env[preset.envKey] ?? '');
-  if (preset.envKey !== null && apiKey === '') {
+  // A local server often has no key.
+  if (apiKey === '' && preset.id !== 'custom') {
     throw new ModelError(`${preset.label} needs ${preset.envKey} in the environment`);
+  }
+
+  const model = process.env['LINEWHY_MODEL'] || preset.defaultModel;
+  if (model === null) {
+    throw new ModelError(`${preset.label} needs a model name: pass --model or set LINEWHY_MODEL`);
   }
 
   return {
     provider: preset,
-    model: process.env['LINEWHY_MODEL'] ?? preset.defaultModel,
+    model,
     apiKey: apiKey === '' ? null : apiKey,
-    timeoutMs: Number(process.env['LINEWHY_TIMEOUT_MS'] ?? 30_000),
+    timeoutMs: Number(process.env['LINEWHY_TIMEOUT_MS'] ?? (preset.reasons ? 90_000 : 30_000)),
     maxAttempts: Number(process.env['LINEWHY_MAX_ATTEMPTS'] ?? 3),
   };
 }
@@ -412,30 +539,112 @@ async function backoff(
   await sleep(waitMs);
 }
 
+/** Enough for a model to think and still answer. Unused tokens cost nothing. */
+const REASONING_MAX_TOKENS = 16_000;
+
 export async function chat(req: ChatRequest, cfg: ModelConfig): Promise<ChatResult> {
   if (cfg.provider.id === 'mock') return mockChat(req);
+  if (cfg.provider.api === 'jev') {
+    throw new ModelError(
+      'Jev chooses between answers and cannot write text. Use another provider for this command',
+    );
+  }
 
-  const url = `${cfg.provider.baseUrl}/chat/completions`;
-  const headers: Record<string, string> = { 'content-type': 'application/json' };
-  if (cfg.apiKey !== null) headers['authorization'] = `Bearer ${cfg.apiKey}`;
+  // 300 was sized for models that answer directly. A reasoning model spends
+  // this budget thinking and emits nothing, which Groq's JSON validator
+  // rejects as a 400 with an empty `failed_generation` -- it looks like a
+  // prompt bug and is really a truncation. The cap only bounds a runaway;
+  // an answer that fits still costs what it costs.
+  const maxTokens =
+    Number(process.env['LINEWHY_MAX_TOKENS'] ?? 0) ||
+    (cfg.provider.reasons ? REASONING_MAX_TOKENS : (req.maxTokens ?? 1200));
 
-  const body = JSON.stringify({
+  return cfg.provider.api === 'claude'
+    ? claudeChat(req, cfg, maxTokens)
+    : openAiChat(req, cfg, maxTokens);
+}
+
+async function openAiChat(req: ChatRequest, cfg: ModelConfig, maxTokens: number): Promise<ChatResult> {
+  const headers: Record<string, string> =
+    cfg.apiKey === null ? {} : { authorization: `Bearer ${cfg.apiKey}` };
+
+  const { json, ms } = await postJson(cfg, '/chat/completions', headers, {
     model: cfg.model,
-    temperature: req.temperature ?? 0,
-    // 300 was sized for models that answer directly. A reasoning model spends
-    // this budget thinking and emits nothing, which Groq's JSON validator
-    // rejects as a 400 with an empty `failed_generation` -- it looks like a
-    // prompt bug and is really a truncation. The cap only bounds a runaway;
-    // an answer that fits still costs what it costs.
-    max_tokens: req.maxTokens ?? 1200,
-    // Portable across all six providers. Stricter json_schema support is
-    // uneven, so the schema lives in the prompt and is checked on our side.
+    ...(cfg.provider.reasons ? {} : { temperature: req.temperature ?? 0 }),
+    [cfg.provider.tokenField ?? 'max_tokens']: maxTokens,
+    // Stricter json_schema support is uneven across providers, so the schema
+    // lives in the prompt and is checked on our side.
     response_format: { type: 'json_object' },
     messages: [
       { role: 'system', content: req.system },
       { role: 'user', content: req.user },
     ],
   });
+
+  const body = json as {
+    choices?: { message?: { content?: string } }[];
+    usage?: { prompt_tokens?: number; completion_tokens?: number };
+  };
+  return {
+    text: requireText(body.choices?.[0]?.message?.content, cfg),
+    ms,
+    model: cfg.model,
+    promptTokens: body.usage?.prompt_tokens,
+    completionTokens: body.usage?.completion_tokens,
+  };
+}
+
+async function claudeChat(req: ChatRequest, cfg: ModelConfig, maxTokens: number): Promise<ChatResult> {
+  const { json, ms } = await postJson(
+    cfg,
+    '/messages',
+    { 'x-api-key': cfg.apiKey ?? '', 'anthropic-version': '2026-10-21' },
+    {
+      model: cfg.model,
+      max_tokens: maxTokens,
+      system: req.system,
+      messages: [{ role: 'user', content: req.user }],
+    },
+  );
+
+  const body = json as {
+    content?: { type: string; text?: string }[];
+    stop_reason?: string;
+    usage?: { input_tokens?: number; output_tokens?: number };
+  };
+  if (body.stop_reason === 'refusal') {
+    throw new ModelError(`${cfg.provider.label} declined to answer about this code`);
+  }
+  // Thinking arrives as its own blocks, so keep only the answer.
+  const text = (body.content ?? [])
+    .map((block) => (block.type === 'text' ? (block.text ?? '') : ''))
+    .join('');
+  return {
+    text: requireText(text, cfg),
+    ms,
+    model: cfg.model,
+    promptTokens: body.usage?.input_tokens,
+    completionTokens: body.usage?.output_tokens,
+  };
+}
+
+function requireText(text: unknown, cfg: ModelConfig): string {
+  if (typeof text !== 'string' || text.trim() === '') {
+    throw new ModelError(`${cfg.provider.label} returned an empty completion`);
+  }
+  return text;
+}
+
+/** One POST, with pacing and retries. Every provider goes through here. */
+export async function postJson(
+  cfg: ModelConfig,
+  path: string,
+  auth: Record<string, string>,
+  payload: unknown,
+): Promise<{ json: unknown; ms: number }> {
+  const url = `${cfg.provider.baseUrl}${path}`;
+  const headers = { 'content-type': 'application/json', ...auth };
+  const body = JSON.stringify(payload);
 
   let lastError: ModelError | null = null;
 
@@ -498,28 +707,14 @@ export async function chat(req: ChatRequest, cfg: ModelConfig): Promise<ChatResu
         continue;
       }
 
-      const json = (await res.json()) as {
-        choices?: { message?: { content?: string } }[];
-        usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
-      };
+      const json = (await res.json()) as { usage?: { total_tokens?: number } };
 
       // What this call actually cost is the best predictor of the next one:
       // every classification carries the same system prompt and a diff of
       // broadly similar size.
       recordBudget(cfg.provider.id, res.headers, json.usage?.total_tokens ?? null);
 
-      const text = json.choices?.[0]?.message?.content;
-      if (typeof text !== 'string' || text.trim() === '') {
-        throw new ModelError(`${cfg.provider.label} returned an empty completion`);
-      }
-
-      return {
-        text,
-        ms: Date.now() - started,
-        model: cfg.model,
-        promptTokens: json.usage?.prompt_tokens,
-        completionTokens: json.usage?.completion_tokens,
-      };
+      return { json, ms: Date.now() - started };
     } catch (err) {
       if (err instanceof ModelError && !err.retriable) throw err;
       const isTimeout = err instanceof Error && err.name === 'TimeoutError';

@@ -1,6 +1,6 @@
 {
   "name": "linewhy",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "type": "module",
   "description": "git blame names the last commit that touched a line. linewhy finds the commit that decided it.",
   "license": "MIT",

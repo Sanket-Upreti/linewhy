@@ -14,7 +14,7 @@ import { configPath, loadConfig, unusedKey } from './config.ts';
 import { DEFAULT_MAX_DEPTH, descend } from './descend.ts';
 import { explain, MAX_SCOPE_LINES } from './explain.ts';
 import { GitError, fileLineCount, readFileAtHead, repoRoot, resolveTracked } from './git.ts';
-import { ModelError, PROVIDERS, reportRetriesToStderr, resolveModelConfig } from './model.ts';
+import { ModelError, reportRetriesToStderr, resolveModelConfig } from './model.ts';
 import { renderDescent, renderExplanation } from './render.ts';
 import { findScope } from './scope.ts';
 import type { Classifier, Target } from './types.ts';
@@ -41,7 +41,8 @@ options
   -C, --repo <path>       repository to inspect (default: current directory)
   -d, --depth <n>         maximum layers to peel (default: ${DEFAULT_MAX_DEPTH})
       --classifier <how>  ${CLASSIFIERS.join(' | ')} (default: auto)
-      --provider <id>     ${Object.keys(PROVIDERS).join(' | ')}
+      --provider <id>     groq, cerebras, gemini, openrouter, openai, claude,
+                          mistral, deepseek, xai, jev, ollama, custom, mock
       --model <id>        model name, overriding the provider default
       --log <path>        append shadow disagreements to this file
                           (default with --classifier shadow:
@@ -189,19 +190,21 @@ function parseSpec(spec: string): { path: string; start: number; end: number } {
   return { path, start, end };
 }
 
+type Config = ReturnType<typeof loadConfig>;
+
 export type ChosenClassifier = {
   classify: Classifier;
   label: string;
 };
 
-function chooseClassifier(args: Args, repo: string, modelRequested: boolean): ChosenClassifier {
+function chooseClassifier(args: Args, repo: string, config: Config): ChosenClassifier {
   if (args.model !== undefined) process.env['LINEWHY_MODEL'] = args.model;
 
   if (args.classifier === 'heuristic') {
     return { classify: heuristicClassifier, label: 'heuristic' };
   }
 
-  const requested = modelRequested || args.provider !== undefined || args.model !== undefined;
+  const requested = config.modelRequested || args.provider !== undefined || args.model !== undefined;
   if (args.classifier === 'auto' && !requested) {
     const key = unusedKey();
     return {
@@ -209,17 +212,16 @@ function chooseClassifier(args: Args, repo: string, modelRequested: boolean): Ch
       label:
         key === undefined
           ? 'heuristic'
-          : `heuristic (${key} is set but was not used; --classifier model uses it)`,
+          : `heuristic (${key.name} is set but was not used; --provider ${key.provider} uses it)`,
     };
   }
 
-  const cfg = resolveModelConfig(args.provider);
+  const cfg = resolveModelConfig(args.provider, config.provider);
 
   if (cfg === null) {
     throw new UsageError(
-      `a model needs a provider. Set one of ` +
-        `GROQ_API_KEY, CEREBRAS_API_KEY, GEMINI_API_KEY, OPENROUTER_API_KEY ` +
-        `in the environment or in ${configPath()}, or pass --provider ollama.`,
+      `a model needs a provider. Put a key such as OPENAI_API_KEY, ANTHROPIC_API_KEY or ` +
+        `GROQ_API_KEY in ${configPath()}, or pass --provider ollama to run a model locally.`,
     );
   }
 
@@ -261,8 +263,15 @@ function chooseClassifier(args: Args, repo: string, modelRequested: boolean): Ch
  * a function receives and returns, so this fails with an explanation rather
  * than inventing one.
  */
-async function runWhat(args: Args, root: string, file: string, line: number): Promise<number> {
-  const cfg = resolveModelConfig(args.provider);
+async function runWhat(
+  args: Args,
+  config: Config,
+  root: string,
+  file: string,
+  line: number,
+): Promise<number> {
+  if (args.model !== undefined) process.env['LINEWHY_MODEL'] = args.model;
+  const cfg = resolveModelConfig(args.provider, config.provider);
   if (cfg === null) {
     throw new UsageError(
       "'what' needs a model — there is no heuristic that can read code. Set a key " +
@@ -289,7 +298,7 @@ async function runWhat(args: Args, root: string, file: string, line: number): Pr
   return 0;
 }
 
-async function main(modelRequested: boolean): Promise<number> {
+async function main(config: Config): Promise<number> {
   const args = parseArgs(process.argv.slice(2));
 
   // Before the missing-command check: --version is a complete request on its
@@ -318,9 +327,9 @@ async function main(modelRequested: boolean): Promise<number> {
     throw new UsageError(`${file} has ${lineCount} lines at HEAD, asked for ${start}`);
   }
 
-  if (args.command === 'what') return runWhat(args, root, file, start);
+  if (args.command === 'what') return runWhat(args, config, root, file, start);
 
-  const chosen = chooseClassifier(args, root, modelRequested);
+  const chosen = chooseClassifier(args, root, config);
   const target: Target = { file, start, end: Math.min(end, lineCount) };
   const result = await descend(target, {
     root,
@@ -339,10 +348,10 @@ async function main(modelRequested: boolean): Promise<number> {
 // Never the .env in the working directory. linewhy runs inside other people's
 // repositories, and the secrets there have nothing to do with it. The file
 // beside linewhy itself is for running from a clone.
-const { modelRequested } = loadConfig([configPath(), join(import.meta.dirname, '..', '.env')]);
+const config = loadConfig([configPath(), join(import.meta.dirname, '..', '.env')]);
 
 try {
-  process.exitCode = await main(modelRequested);
+  process.exitCode = await main(config);
 } catch (err) {
   if (err instanceof UsageError) {
     process.stderr.write(`linewhy: ${err.message}\n\nRun 'linewhy --help'.\n`);
