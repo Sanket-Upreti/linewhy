@@ -4,11 +4,13 @@
  * strata — dig past the noise commits to the decision behind a line.
  */
 
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { heuristicClassifier } from './classify.ts';
 import { makeModelClassifier } from './classify-model.ts';
 import { DEFAULT_LOG_PATH, makeShadowClassifier } from './classify-shadow.ts';
+import { configPath, loadConfig, unusedKey } from './config.ts';
 import { DEFAULT_MAX_DEPTH, descend } from './descend.ts';
 import { explain, MAX_SCOPE_LINES } from './explain.ts';
 import { GitError, fileLineCount, readFileAtHead, repoRoot, resolveTracked } from './git.ts';
@@ -17,7 +19,13 @@ import { renderDescent, renderExplanation } from './render.ts';
 import { findScope } from './scope.ts';
 import type { Classifier, Target } from './types.ts';
 
-const VERSION = '0.2.0';
+// Read rather than repeated, so a release cannot change one and not the other.
+// The path is the same from src/ and from the built dist/.
+const VERSION = (
+  JSON.parse(readFileSync(join(import.meta.dirname, '..', 'package.json'), 'utf8')) as {
+    version: string;
+  }
+).version;
 
 const CLASSIFIERS = ['auto', 'heuristic', 'model', 'shadow'] as const;
 type ClassifierName = (typeof CLASSIFIERS)[number];
@@ -35,9 +43,10 @@ options
       --classifier <how>  ${CLASSIFIERS.join(' | ')} (default: auto)
       --provider <id>     ${Object.keys(PROVIDERS).join(' | ')}
       --model <id>        model name, overriding the provider default
-      --log <path>        where shadow disagreements are appended
-                          (default: ${DEFAULT_LOG_PATH})
-      --no-log            keep disagreements out of the filesystem
+      --log <path>        append shadow disagreements to this file
+                          (default with --classifier shadow:
+                          ${DEFAULT_LOG_PATH})
+      --no-log            never write a log file
       --json              emit the descent as JSON
   -h, --help              show this
   -v, --version           print version
@@ -46,7 +55,7 @@ classifiers
   heuristic  signals only, no network, no key needed
   model      a model decides; needs a provider key
   shadow     model decides, heuristics run alongside, disagreements recorded
-  auto       shadow when a provider is configured, heuristic otherwise
+  auto       shadow when you have chosen a provider, heuristic otherwise
 
 commands
   why   git archaeology: peels cosmetic commits to find the deciding one.
@@ -55,9 +64,15 @@ commands
         reports what it receives, does and returns. Needs a provider --
         there is no heuristic that can read code.
 
-A key is read from the environment or the .env file beside strata itself, so
-it works from any repository. Set GROQ_API_KEY, CEREBRAS_API_KEY,
-GEMINI_API_KEY or OPENROUTER_API_KEY, or run --provider ollama locally.
+privacy
+  'why' stays on this computer until you choose a provider. A key that is only
+  set in the environment does not choose one. Pass --provider or --classifier
+  model, or put the key in this file to use it on every run:
+  ${configPath()}
+
+  With a provider, 'why' sends it commit subjects, authors and diffs, and
+  'what' sends the enclosing function. --provider ollama sends nothing off
+  this computer.
 
 examples
   strata why  src/lib/auth.ts:142
@@ -74,7 +89,8 @@ type Args = {
   classifier: ClassifierName;
   provider: string | undefined;
   model: string | undefined;
-  logPath: string | null;
+  /** undefined when neither --log nor --no-log was given. */
+  logPath: string | null | undefined;
   json: boolean;
   help: boolean;
   version: boolean;
@@ -91,7 +107,7 @@ function parseArgs(argv: string[]): Args {
     classifier: 'auto',
     provider: undefined,
     model: undefined,
-    logPath: DEFAULT_LOG_PATH,
+    logPath: undefined,
     json: false,
     help: false,
     version: false,
@@ -169,23 +185,32 @@ export type ChosenClassifier = {
   label: string;
 };
 
-function chooseClassifier(args: Args, repo: string): ChosenClassifier {
+function chooseClassifier(args: Args, repo: string, modelRequested: boolean): ChosenClassifier {
   if (args.model !== undefined) process.env['STRATA_MODEL'] = args.model;
 
   if (args.classifier === 'heuristic') {
     return { classify: heuristicClassifier, label: 'heuristic' };
   }
 
+  const requested = modelRequested || args.provider !== undefined || args.model !== undefined;
+  if (args.classifier === 'auto' && !requested) {
+    const key = unusedKey();
+    return {
+      classify: heuristicClassifier,
+      label:
+        key === undefined
+          ? 'heuristic'
+          : `heuristic (${key} is set but was not used; --classifier model uses it)`,
+    };
+  }
+
   const cfg = resolveModelConfig(args.provider);
 
   if (cfg === null) {
-    if (args.classifier === 'auto') {
-      return { classify: heuristicClassifier, label: 'heuristic (no provider configured)' };
-    }
     throw new UsageError(
-      `--classifier ${args.classifier} needs a provider. Set one of ` +
+      `a model needs a provider. Set one of ` +
         `GROQ_API_KEY, CEREBRAS_API_KEY, GEMINI_API_KEY, OPENROUTER_API_KEY ` +
-        `in the environment or a .env file, or pass --provider ollama.`,
+        `in the environment or in ${configPath()}, or pass --provider ollama.`,
     );
   }
 
@@ -206,7 +231,13 @@ function chooseClassifier(args: Args, repo: string): ChosenClassifier {
     classify: makeShadowClassifier({
       primary: model,
       shadow: heuristicClassifier,
-      logPath: args.logPath,
+      // Only an explicit request writes into the user's repository.
+      logPath:
+        args.logPath !== undefined
+          ? args.logPath
+          : args.classifier === 'shadow'
+            ? DEFAULT_LOG_PATH
+            : null,
       repo,
     }),
     label: `shadow (${where})`,
@@ -226,7 +257,7 @@ async function runWhat(args: Args, root: string, file: string, line: number): Pr
   if (cfg === null) {
     throw new UsageError(
       "'what' needs a model — there is no heuristic that can read code. Set a key " +
-        'in .env, or pass --provider ollama to run one locally.',
+        `in the environment or in ${configPath()}, or pass --provider ollama to run one locally.`,
     );
   }
   reportRetriesToStderr();
@@ -249,7 +280,7 @@ async function runWhat(args: Args, root: string, file: string, line: number): Pr
   return 0;
 }
 
-async function main(): Promise<number> {
+async function main(modelRequested: boolean): Promise<number> {
   const args = parseArgs(process.argv.slice(2));
 
   // Before the missing-command check: --version is a complete request on its
@@ -283,7 +314,7 @@ async function main(): Promise<number> {
 
   if (args.command === 'what') return runWhat(args, root, file, start);
 
-  const chosen = chooseClassifier(args, root);
+  const chosen = chooseClassifier(args, root, modelRequested);
   const target: Target = { file, start, end: Math.min(end, lineCount) };
   const result = await descend(target, {
     root,
@@ -299,29 +330,13 @@ async function main(): Promise<number> {
   return 0;
 }
 
-// Config comes from .env when present, so a key does not have to be exported
-// into every shell. Absent file is the normal case, not an error.
-//
-// Deliberately strata's own directory, and not the working directory.
-//
-// Installed on PATH, this runs inside other people's repos, and those repos
-// have their own .env full of their own secrets -- database URLs, app keys --
-// which say nothing about strata and should not be read into this process
-// just because you happened to be standing there. Reading cwd also broke the
-// common case outright: a private repo ships a Next.js .env with no STRATA keys
-// in it, so every run from inside that project silently lost the model and
-// fell back to heuristics.
-//
-// Real environment variables still win, since loadEnvFile does not clobber
-// what is already set. Per-invocation overrides are what the flags are for.
-try {
-  process.loadEnvFile(join(import.meta.dirname, '..', '.env'));
-} catch {
-  /* no .env alongside strata; keys may still come from the environment */
-}
+// Never the .env in the working directory. strata runs inside other people's
+// repositories, and the secrets there have nothing to do with it. The file
+// beside strata itself is for running from a clone.
+const { modelRequested } = loadConfig([configPath(), join(import.meta.dirname, '..', '.env')]);
 
 try {
-  process.exitCode = await main();
+  process.exitCode = await main(modelRequested);
 } catch (err) {
   if (err instanceof UsageError) {
     process.stderr.write(`strata: ${err.message}\n\nRun 'strata --help'.\n`);

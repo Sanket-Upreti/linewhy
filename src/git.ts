@@ -34,9 +34,20 @@ export class GitError extends Error {
   }
 }
 
+/**
+ * Settings that would change the output this file parses.
+ *
+ * Without `core.quotePath=false`, `ls-files` quotes and escapes a path that has
+ * a non-ASCII letter, and the next command cannot find the file.
+ */
+const STABLE_CONFIG = ['-c', 'core.quotePath=false', '-c', 'log.showSignature=false'];
+
+/** The same, for commands that print a patch. Flags win over any user config. */
+const STABLE_PATCH = ['--no-color', '--no-ext-diff', '--src-prefix=a/', '--dst-prefix=b/'];
+
 export async function git(args: string[], cwd: string): Promise<string> {
   try {
-    const { stdout } = await run('git', args, {
+    const { stdout } = await run('git', [...STABLE_CONFIG, ...args], {
       cwd,
       maxBuffer: 64 * 1024 * 1024,
       encoding: 'utf8',
@@ -117,6 +128,7 @@ export async function lineHistory(target: Target, root: string, limit: number): 
   const stdout = await git(
     [
       'log',
+      ...STABLE_PATCH,
       '-L',
       `${target.start},${target.end}:${target.file}`,
       `--max-count=${limit}`,
@@ -164,16 +176,19 @@ export function parseHunks(patch: string): Hunk[] {
       // "diff --git a/old/path b/new/path" — take the post-image path.
       const match = /^diff --git a\/(?:.+) b\/(.+)$/.exec(line);
       if (match?.[1] !== undefined) file = match[1];
+      if (current) hunks.push(current);
+      current = null;
       continue;
     }
-    // File markers, not content. Must be skipped before the +/- checks below.
-    if (line.startsWith('--- ') || line.startsWith('+++ ')) continue;
 
     if (line.startsWith('@@')) {
       if (current) hunks.push(current);
       current = { file, header: line, added: [], removed: [] };
       continue;
     }
+    // Between "diff --git" and the first "@@" are file markers, not content.
+    // Position is the only safe test for them: a removed SQL or Lua comment
+    // arrives as "--- text", which looks exactly like a marker.
     if (!current) continue;
 
     if (line.startsWith('+')) current.added.push(line.slice(1));

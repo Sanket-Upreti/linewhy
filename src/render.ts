@@ -21,6 +21,27 @@ const brass = paint('33');
 
 const LABEL_WIDTH = 9;
 
+/**
+ * Remove characters that act on a terminal instead of appearing in it.
+ *
+ * Subjects, author names and source lines come from whoever wrote the
+ * repository. Printed raw, an escape sequence in a commit subject can recolour
+ * or rewrite the screen, and a bidi override can reorder the text on it.
+ * --json does not need this, because JSON escapes control characters itself.
+ */
+export function printable(text: string): string {
+  return text.replace(/[\x00-\x08\x0a-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, '');
+}
+
+function printableDeep<T>(value: T): T {
+  if (typeof value === 'string') return printable(value) as T;
+  if (Array.isArray(value)) return value.map(printableDeep) as T;
+  if (value !== null && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, printableDeep(v)])) as T;
+  }
+  return value;
+}
+
 function label(text: string): string {
   return text.padStart(LABEL_WIDTH);
 }
@@ -47,7 +68,8 @@ export type RenderMeta = {
   classifier: string;
 };
 
-export function renderDescent(d: Descent, meta?: RenderMeta): string {
+export function renderDescent(raw: Descent, meta?: RenderMeta): string {
+  const d = printableDeep(raw);
   const out: string[] = [];
   const { target } = d;
   const range = target.start === target.end ? `${target.start}` : `${target.start}-${target.end}`;
@@ -161,10 +183,12 @@ export function renderDescent(d: Descent, meta?: RenderMeta): string {
 export function renderExplanation(
   file: string,
   target: number,
-  scope: Scope,
-  x: Explanation,
+  rawScope: Scope,
+  rawExplanation: Explanation,
   meta: { model: string; ms: number; attempts: number },
 ): string {
+  const scope = printableDeep(rawScope);
+  const x = printableDeep(rawExplanation);
   const out: string[] = [''];
 
   out.push(`  ${bold(`${file}:${target}`)}`);
